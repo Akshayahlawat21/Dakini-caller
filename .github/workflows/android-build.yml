@@ -2,12 +2,12 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [main, master]
+    branches: ["**"]
     paths:
       - "android/**"
       - ".github/workflows/android-build.yml"
   pull_request:
-    branches: [main, master]
+    branches: ["**"]
     paths:
       - "android/**"
       - ".github/workflows/android-build.yml"
