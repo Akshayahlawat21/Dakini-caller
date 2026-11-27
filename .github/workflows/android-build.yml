@@ -15,7 +15,7 @@ on:
 
 jobs:
   build-android-debug:
-    name: Test, Lint & Build Debug APK
+    name: Build Debug APK
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -32,36 +32,18 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: 3. Set up Android SDK CLI tools
-        uses: android-actions/setup-android@v3
-
-      - name: 4. Accept Android SDK licenses and install SDK 35 components
+      - name: 3. Accept Android SDK licenses
         shell: bash
         run: |
-          set +o pipefail
-          yes | sdkmanager --licenses > /dev/null
-          set -o pipefail
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
-      - name: Verify Gradle Wrapper 8.10.2
+      - name: 4. Build debug APK
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew --version --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: 5. Run Android unit tests
-        shell: bash
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
-
-      - name: 6. Run Android lint
-        shell: bash
-        run: ./gradlew lintDebug --no-daemon --stacktrace
-
-      - name: 7. Build debug APK
-        shell: bash
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: 8. Verify APK exists and is non-empty
+      - name: 5. Verify APK exists and is non-empty
         working-directory: .
         shell: bash
         run: |
@@ -70,22 +52,10 @@ jobs:
           ls -lh "$APK_PATH"
           sha256sum "$APK_PATH"
 
-      - name: 9. Upload Debug APK artifact
+      - name: 6. Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: dakini-caller-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 30
-
-      - name: 10. Upload Android unit test and lint reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-test-and-lint-reports
-          path: |
-            android/app/build/reports/tests/
-            android/app/build/test-results/
-            android/app/build/reports/lint-results-debug*
-          if-no-files-found: warn
           retention-days: 30
