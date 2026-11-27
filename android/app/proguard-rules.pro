@@ -1,0 +1,3 @@
+-keep class com.dakini.caller.core.network.dto.** { *; }
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.**

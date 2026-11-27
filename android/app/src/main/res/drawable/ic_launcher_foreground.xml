@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer enterprise signal arc (Teal) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M56,30 A22,22 0 0,1 78,52"
+        android:strokeWidth="4.5"
+        android:strokeColor="#14B8A6"
+        android:strokeLineCap="round" />
+    <!-- Inner enterprise signal arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M56,38 A14,14 0 0,1 70,52"
+        android:strokeWidth="4.5"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round" />
+    <!-- Geometric cellular handset emblem -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M34.5,33 C33.1,33 32,34.1 32,35.5 C32,57.8 50.2,76 72.5,76 C73.9,76 75,74.9 75,73.5 L75,65.2 C75,63.9 74,62.8 72.7,62.7 L63.8,61.7 C62.7,61.6 61.6,62.1 61,63 L57.7,67.5 C50.5,63.8 44.2,57.5 40.5,50.3 L45,47 C45.9,46.4 46.4,45.3 46.3,44.2 L45.3,35.3 C45.2,34 44.1,33 42.8,33 Z" />
+</vector>
