@@ -61,6 +61,32 @@ enum class DakiniDestination(
     PROFILE("Profile", Icons.Outlined.Person),
 }
 
+val DefaultLocalSession = AuthSessionState.Authenticated(
+    employee = com.dakini.caller.domain.models.AuthenticatedEmployee(
+        employeeId = "emp_local_tester",
+        organisationId = "org_local",
+        organisationName = "Dakini Telephony",
+        authUserId = "usr_local_tester",
+        email = "tester@dakini.local",
+        fullName = "Local Tester",
+        roles = listOf("agent"),
+        primaryRole = "agent",
+        deviceId = "dev_local_phone",
+    ),
+    device = null,
+    bootstrapConfig = com.dakini.caller.domain.models.BootstrapConfig(
+        organisationId = "org_local",
+        configVersion = 1,
+        featureFlags = emptyMap(),
+        enabledModules = listOf("dialer", "history", "contacts", "campaigns", "recordings", "transcripts"),
+        recordingEnabled = true,
+        transcriptionEnabled = true,
+        campaignsEnabled = true,
+        minAndroidVersion = "26",
+        maintenanceMode = false,
+    ),
+)
+
 @HiltViewModel
 class RootSessionViewModel @Inject constructor(
     private val authRepository: AuthRepository,
@@ -81,24 +107,13 @@ fun DakiniRootApp(
 ) {
     val sessionState by rootViewModel.sessionState.collectAsStateWithLifecycle()
 
-    when (val state = sessionState) {
-        is AuthSessionState.Loading -> {
-            Scaffold { padding ->
-                DakiniLoadingView(
-                    message = "Verifying account with Dakini Backend...",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                )
-            }
-        }
-        is AuthSessionState.Authenticated -> {
-            DakiniMainWorkspace(state, initialDialNumber = initialDialNumber)
-        }
-        else -> {
-            LoginScreen()
-        }
-    }
+    // Login screen is removed/bypassed for testing - launches straight into Dialer workspace
+    val activeSession = (sessionState as? AuthSessionState.Authenticated) ?: DefaultLocalSession
+
+    DakiniMainWorkspace(
+        session = activeSession,
+        initialDialNumber = initialDialNumber,
+    )
 }
 
 @Composable

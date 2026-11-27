@@ -72,19 +72,13 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun restoreSession() {
         withContext(dispatchers.io) {
-            _sessionState.value = AuthSessionState.Loading
             val existingToken = sessionStore.getAccessToken()
-            if (existingToken.isNullOrBlank()) {
-                _sessionState.value = if (!isSupabaseConfigured && !isDevAuthModeEnabled) {
-                    AuthSessionState.ConfigurationPending(
-                        "Supabase Publishable Key is pending configuration.",
-                    )
-                } else {
-                    AuthSessionState.Unauthenticated()
-                }
-                return@withContext
+            if (!existingToken.isNullOrBlank()) {
+                runCatching { verifyAndHydrateSession() }
             }
-            verifyAndHydrateSession()
+            if (_sessionState.value !is AuthSessionState.Authenticated) {
+                _sessionState.value = com.dakini.caller.navigation.DefaultLocalSession
+            }
         }
     }
 
@@ -174,7 +168,7 @@ class AuthRepositoryImpl @Inject constructor(
             sessionStore.clearSessionTokens()
             sessionStore.setRegisteredDeviceId(null)
             supabaseAuthGateway.signOut()
-            _sessionState.value = AuthSessionState.Unauthenticated()
+            _sessionState.value = com.dakini.caller.navigation.DefaultLocalSession
         }
     }
 
