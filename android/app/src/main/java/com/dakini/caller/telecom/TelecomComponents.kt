@@ -93,7 +93,7 @@ class AndroidPhoneAccountRepository @Inject constructor(
             val matchedAccount = telecomAccounts.firstOrNull { acc ->
                 acc.handleId == sub.subscriptionId.toString() ||
                     acc.handleId.contains(sub.subscriptionId.toString()) ||
-                    (sub.iccId != null && acc.handleId.contains(sub.iccId))
+                    acc.handleId.contains(sub.simSlotIndex.toString())
             } ?: telecomAccounts.getOrNull(sub.simSlotIndex) ?: telecomAccounts.getOrNull(foundSlots.size)
 
             matchedAccount?.handleId?.let { matchedHandleIds.add(it) }

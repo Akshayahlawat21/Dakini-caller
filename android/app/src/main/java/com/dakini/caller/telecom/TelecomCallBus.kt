@@ -162,7 +162,6 @@ class TelecomCallBus @Inject constructor(
         val matchedSub = subs.firstOrNull { sub ->
             sub.subscriptionId.toString() == handle.id ||
             handle.id.contains(sub.subscriptionId.toString()) ||
-            runCatching { sub.iccId != null && handle.id.contains(sub.iccId) }.getOrDefault(false) ||
             handle.id.endsWith(sub.simSlotIndex.toString()) ||
             handle.id.contains("slot_${sub.simSlotIndex}", ignoreCase = true) ||
             handle.id.contains("sim${sub.simSlotIndex + 1}", ignoreCase = true)
