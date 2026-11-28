@@ -87,7 +87,18 @@ class DialerViewModel @Inject constructor(
     fun refreshTelecomState() {
         val granted = callPermissionManager.hasCallingPermissions()
         val isDefault = callPermissionManager.isDefaultDialer()
-        _uiState.update { it.copy(hasCallingPermissions = granted, isDefaultDialer = isDefault) }
+        _uiState.update { current ->
+            val updatedError = if (granted && current.validationError?.contains("permission", ignoreCase = true) == true) {
+                null
+            } else {
+                current.validationError
+            }
+            current.copy(
+                hasCallingPermissions = granted,
+                isDefaultDialer = isDefault,
+                validationError = updatedError,
+            )
+        }
         viewModelScope.launch {
             simSelectionManager.refreshSims()
         }

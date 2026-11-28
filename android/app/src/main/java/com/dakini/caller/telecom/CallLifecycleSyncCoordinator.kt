@@ -53,7 +53,7 @@ class CallLifecycleSyncCoordinator @Inject constructor(
                                 CallStartedRequestDto(
                                     idempotencyKey = uiState.callId,
                                     customerPhone = uiState.phoneNumber,
-                                    direction = "outbound",
+                                    direction = uiState.direction,
                                     simSlot = uiState.simSlot,
                                     startedAt = Instant.now().toString(),
                                     deviceId = session.device?.id,

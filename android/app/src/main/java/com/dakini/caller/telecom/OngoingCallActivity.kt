@@ -101,15 +101,22 @@ fun OngoingCallScreenContent(
     onDtmfDigit: (Char) -> Unit,
 ) {
     var showKeypad by remember { mutableStateOf(false) }
-    var liveSeconds by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(callState) {
-        if (callState is CallUiState.Active) {
-            liveSeconds = callState.durationSeconds
+    val activeCallId = (callState as? CallUiState.Active)?.callId
+    val baseDuration = (callState as? CallUiState.Active)?.durationSeconds ?: 0L
+    var liveSeconds by remember(activeCallId) { mutableLongStateOf(baseDuration) }
+
+    LaunchedEffect(activeCallId) {
+        if (activeCallId != null) {
+            val startTick = System.currentTimeMillis()
+            val initial = liveSeconds
             while (true) {
-                delay(1000L)
-                liveSeconds += 1
+                delay(500L)
+                val diff = (System.currentTimeMillis() - startTick) / 1000L
+                liveSeconds = initial + diff
             }
+        } else {
+            liveSeconds = 0L
         }
     }
 
@@ -141,6 +148,11 @@ fun OngoingCallScreenContent(
                         Text(
                             callState.contactName ?: callState.phoneNumber,
                             style = MaterialTheme.typography.headlineMedium,
+                        )
+                        Text(
+                            "${callState.direction.uppercase()} • SIM ${callState.simSlot ?: 1}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         val mm = liveSeconds / 60L
                         val ss = liveSeconds % 60L

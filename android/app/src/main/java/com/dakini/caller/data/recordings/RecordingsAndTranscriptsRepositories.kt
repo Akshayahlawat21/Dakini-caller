@@ -5,6 +5,7 @@ import com.dakini.caller.core.database.dao.RecordingMetadataDao
 import com.dakini.caller.core.database.dao.TranscriptMetadataDao
 import com.dakini.caller.core.database.entity.RecordingMetadataEntity
 import com.dakini.caller.core.database.entity.TranscriptMetadataEntity
+import com.dakini.caller.core.datastore.SessionStore
 import com.dakini.caller.core.network.DakiniApiService
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -14,10 +15,13 @@ import javax.inject.Singleton
 class RecordingsMetadataRepository @Inject constructor(
     private val recordingMetadataDao: RecordingMetadataDao,
     private val apiService: DakiniApiService,
+    private val sessionStore: SessionStore,
 ) {
     fun observeAll(): Flow<List<RecordingMetadataEntity>> = recordingMetadataDao.observeAll()
 
     suspend fun refreshFromBackend(): Int {
+        val token = sessionStore.getAccessToken()
+        if (token.isNullOrBlank()) return 0
         val remote = apiService.listRecordings(limit = 100)
         val now = System.currentTimeMillis()
         remote.forEach { r ->
@@ -54,10 +58,13 @@ class RecordingsMetadataRepository @Inject constructor(
 class TranscriptsMetadataRepository @Inject constructor(
     private val transcriptMetadataDao: TranscriptMetadataDao,
     private val apiService: DakiniApiService,
+    private val sessionStore: SessionStore,
 ) {
     fun observeAll(): Flow<List<TranscriptMetadataEntity>> = transcriptMetadataDao.observeAll()
 
     suspend fun refreshFromBackend(query: String? = null): Int {
+        val token = sessionStore.getAccessToken()
+        if (token.isNullOrBlank()) return 0
         val remote = apiService.listTranscripts(query = query?.takeIf { it.isNotBlank() }, limit = 100)
         val now = System.currentTimeMillis()
         remote.forEach { t ->

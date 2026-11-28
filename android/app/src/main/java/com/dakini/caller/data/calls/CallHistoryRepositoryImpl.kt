@@ -2,6 +2,7 @@ package com.dakini.caller.data.calls
 
 import com.dakini.caller.core.database.dao.CallLogDao
 import com.dakini.caller.core.database.entity.CallLogEntity
+import com.dakini.caller.core.datastore.SessionStore
 import com.dakini.caller.core.network.DakiniApiService
 import com.dakini.caller.domain.repositories.CallHistoryRepository
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +14,7 @@ import javax.inject.Singleton
 class CallHistoryRepositoryImpl @Inject constructor(
     private val callLogDao: CallLogDao,
     private val apiService: DakiniApiService,
+    private val sessionStore: SessionStore,
 ) : CallHistoryRepository {
 
     override fun observeCallHistory(): Flow<List<CallLogEntity>> = callLogDao.observeAll()
@@ -22,6 +24,10 @@ class CallHistoryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun syncFromBackend(): Int {
+        val token = sessionStore.getAccessToken()
+        if (token.isNullOrBlank()) {
+            return 0
+        }
         val remoteCalls = apiService.listCalls(limit = 100)
         val now = System.currentTimeMillis()
         remoteCalls.forEach { dto ->

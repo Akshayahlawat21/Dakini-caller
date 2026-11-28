@@ -60,6 +60,7 @@ data class CampaignsUiState(
 @HiltViewModel
 class CampaignsViewModel @Inject constructor(
     private val apiService: DakiniApiService,
+    private val sessionStore: com.dakini.caller.core.datastore.SessionStore,
     appConfigRepository: AppConfigRepository,
 ) : ViewModel() {
 
@@ -71,6 +72,11 @@ class CampaignsViewModel @Inject constructor(
 
     fun refreshCampaigns() {
         viewModelScope.launch {
+            val token = sessionStore.getAccessToken()
+            if (token.isNullOrBlank()) {
+                _uiState.update { it.copy(loading = false, error = null) }
+                return@launch
+            }
             _uiState.update { it.copy(loading = true, error = null) }
             runCatching { apiService.listCampaigns(status = null) }
                 .onSuccess { list ->

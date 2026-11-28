@@ -3,6 +3,8 @@ package com.dakini.caller.features.dialer
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -44,6 +47,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dakini.caller.core.database.entity.ContactEntity
 import com.dakini.caller.core.designsystem.DakiniNoticeBanner
@@ -93,6 +99,19 @@ fun DialerScreen(
         viewModel.refreshTelecomState()
     }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshTelecomState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     DialerScreenContent(
         uiState = uiState,
         sims = sims,
@@ -123,7 +142,16 @@ fun DialerScreen(
                 },
             )
         },
-        onCallClick = viewModel::initiateCall,
+        onCallClick = {
+            if (!uiState.hasCallingPermissions) {
+                val missing = viewModel.missingPermissions()
+                if (missing.isNotEmpty()) {
+                    permLauncher.launch(missing.toTypedArray())
+                }
+            } else {
+                viewModel.initiateCall()
+            }
+        },
     )
 }
 
@@ -210,8 +238,13 @@ fun DialerScreenContent(
         }
 
         uiState.validationError?.let { err ->
+            val errorTitle = if (err.contains("permission", ignoreCase = true)) {
+                "Permissions Required"
+            } else {
+                "Invalid Number"
+            }
             DakiniNoticeBanner(
-                title = "Invalid Number",
+                title = errorTitle,
                 message = err,
                 tone = NoticeTone.ERROR,
                 icon = Icons.Outlined.WarningAmber,
@@ -224,6 +257,7 @@ fun DialerScreenContent(
         ) {
             if (sims.isEmpty()) {
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -241,7 +275,10 @@ fun DialerScreenContent(
                     )
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     sims.forEach { sim ->
                         FilterChip(
                             selected = selectedSim == sim.slotIndex,
@@ -298,7 +335,7 @@ fun DialerScreenContent(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             DIAL_PAD_ROWS.forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -318,7 +355,7 @@ fun DialerScreenContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = 4.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -355,7 +392,7 @@ private fun DialPadKey(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
-        modifier = Modifier.size(72.dp),
+        modifier = Modifier.size(64.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),

@@ -1,13 +1,23 @@
 package com.dakini.caller.telecom
 
+import android.content.Context
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.TelecomManager
+import android.telephony.SubscriptionManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -16,7 +26,12 @@ import javax.inject.Singleton
  * Process-local bridge between Android's Telecom InCallService callbacks and ViewModels/UI.
  */
 @Singleton
-class TelecomCallBus @Inject constructor() {
+class TelecomCallBus @Inject constructor(
+    @ApplicationContext private val context: Context? = null,
+) {
+
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private var preparingTimeoutJob: Job? = null
 
     private val _callUiState = MutableStateFlow<CallUiState>(CallUiState.Idle)
     val callUiState: StateFlow<CallUiState> = _callUiState.asStateFlow()
@@ -93,11 +108,19 @@ class TelecomCallBus @Inject constructor() {
         pendingDialMetadata = metadata
     }
 
-    fun markPreparing(phoneNumber: String, simSlot: Int?) {
+    fun markPreparing(phoneNumber: String, simSlot: Int?, timeoutMs: Long = 5000L) {
         _callUiState.value = CallUiState.Preparing(phoneNumber = phoneNumber, simSlot = simSlot)
+        preparingTimeoutJob?.cancel()
+        preparingTimeoutJob = scope.launch {
+            delay(timeoutMs)
+            if (_callUiState.value is CallUiState.Preparing) {
+                _callUiState.value = CallUiState.Idle
+            }
+        }
     }
 
     fun onCallAttached(call: Call) {
+        preparingTimeoutJob?.cancel()
         activeCall = call
         val callId = UUID.randomUUID().toString()
         activeCallId = callId
@@ -115,10 +138,76 @@ class TelecomCallBus @Inject constructor() {
         activeCampaignId = pendingDialMetadata?.campaignId
         pendingDialMetadata = null
 
+        // If SIM slot was not resolved from outbound dial metadata (e.g. for incoming calls),
+        // resolve it from the call's accountHandle
+        if (activeSimSlot == null && context != null) {
+            val handle = call.details?.accountHandle
+            if (handle != null) {
+                resolveInboundSimInfo(handle)
+            }
+        }
+
         createdEpochMs = System.currentTimeMillis()
         connectedEpochMs = 0L
         wasAnswered = state == Call.STATE_ACTIVE
         publishState(state)
+    }
+
+    private fun resolveInboundSimInfo(handle: android.telecom.PhoneAccountHandle) {
+        if (context == null) return
+        val subMgr = runCatching {
+            context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+        }.getOrNull()
+        val subs = runCatching { subMgr?.activeSubscriptionInfoList }.getOrNull().orEmpty()
+        val matchedSub = subs.firstOrNull { sub ->
+            sub.subscriptionId.toString() == handle.id ||
+            handle.id.contains(sub.subscriptionId.toString()) ||
+            runCatching { sub.iccId != null && handle.id.contains(sub.iccId) }.getOrDefault(false) ||
+            handle.id.endsWith(sub.simSlotIndex.toString()) ||
+            handle.id.contains("slot_${sub.simSlotIndex}", ignoreCase = true) ||
+            handle.id.contains("sim${sub.simSlotIndex + 1}", ignoreCase = true)
+        }
+        if (matchedSub != null) {
+            activeSimSlot = matchedSub.simSlotIndex + 1
+            activeCarrierName = matchedSub.carrierName?.toString()?.ifBlank {
+                matchedSub.displayName?.toString()?.ifBlank { "SIM ${matchedSub.simSlotIndex + 1}" }
+            } ?: "SIM ${matchedSub.simSlotIndex + 1}"
+            return
+        }
+
+        val telecomMgr = runCatching {
+            context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+        }.getOrNull()
+        val handles = runCatching { telecomMgr?.callCapablePhoneAccounts }.getOrNull().orEmpty()
+        val idx = handles.indexOfFirst { it.id == handle.id }
+        if (idx >= 0) {
+            activeSimSlot = idx + 1
+            val acct = runCatching { telecomMgr?.getPhoneAccount(handle) }.getOrNull()
+            activeCarrierName = acct?.label?.toString() ?: "SIM ${idx + 1}"
+            return
+        }
+
+        // Fallback: If only one SIM is active on the phone, the inbound call is on that SIM
+        if (subs.size == 1) {
+            val soleSub = subs[0]
+            activeSimSlot = soleSub.simSlotIndex + 1
+            activeCarrierName = soleSub.carrierName?.toString()?.ifBlank {
+                soleSub.displayName?.toString()?.ifBlank { "SIM ${soleSub.simSlotIndex + 1}" }
+            } ?: "SIM 1"
+            return
+        }
+
+        // Fallback: Default to SIM 1
+        val digitInHandle = handle.id.filter { it.isDigit() }.toIntOrNull()
+        if (digitInHandle != null && digitInHandle in 0..1) {
+            activeSimSlot = digitInHandle + 1
+        } else if (subs.isNotEmpty()) {
+            activeSimSlot = subs[0].simSlotIndex + 1
+            activeCarrierName = subs[0].carrierName?.toString() ?: "SIM 1"
+        } else {
+            activeSimSlot = 1
+            activeCarrierName = "SIM 1"
+        }
     }
 
     fun onCallStateChanged(call: Call, state: Int) {
@@ -135,11 +224,16 @@ class TelecomCallBus @Inject constructor() {
         speakerState = (route and CallAudioState.ROUTE_SPEAKER) != 0
         val current = _callUiState.value
         if (current is CallUiState.Active) {
-            _callUiState.value = current.copy(muted = mutedState, speakerOn = speakerState)
+            _callUiState.value = current.copy(
+                muted = mutedState,
+                speakerOn = speakerState,
+                durationSeconds = currentElapsedSeconds(),
+            )
         }
     }
 
     fun onCallDetached(call: Call) {
+        preparingTimeoutJob?.cancel()
         if (call !== activeCall) return
         val endedAt = System.currentTimeMillis()
         val startedAt = if (createdEpochMs > 0L) createdEpochMs else endedAt
@@ -205,7 +299,10 @@ class TelecomCallBus @Inject constructor() {
         serviceActions?.setMuted(next)
         val current = _callUiState.value
         if (current is CallUiState.Active) {
-            _callUiState.value = current.copy(muted = next)
+            _callUiState.value = current.copy(
+                muted = next,
+                durationSeconds = currentElapsedSeconds(),
+            )
         }
     }
 
@@ -215,19 +312,32 @@ class TelecomCallBus @Inject constructor() {
         serviceActions?.toggleSpeaker(next)
         val current = _callUiState.value
         if (current is CallUiState.Active) {
-            _callUiState.value = current.copy(speakerOn = next)
+            _callUiState.value = current.copy(
+                speakerOn = next,
+                durationSeconds = currentElapsedSeconds(),
+            )
         }
     }
 
     fun playDtmf(digit: Char) {
-        activeCall?.playDtmfTone(digit)
-        activeCall?.stopDtmfTone()
+        val call = activeCall ?: return
+        call.playDtmfTone(digit)
+        scope.launch {
+            delay(200L)
+            call.stopDtmfTone()
+        }
     }
 
     fun resetToIdle() {
+        preparingTimeoutJob?.cancel()
         if (activeCall == null) {
             _callUiState.value = CallUiState.Idle
         }
+    }
+
+    private fun currentElapsedSeconds(): Long {
+        if (connectedEpochMs <= 0L) return 0L
+        return ((System.currentTimeMillis() - connectedEpochMs) / 1000L).coerceAtLeast(0L)
     }
 
     private fun publishState(state: Int) {
@@ -249,8 +359,7 @@ class TelecomCallBus @Inject constructor() {
             Call.STATE_ACTIVE,
             Call.STATE_HOLDING,
             -> {
-                val baseStart = if (connectedEpochMs > 0L) connectedEpochMs else System.currentTimeMillis()
-                val elapsed = ((System.currentTimeMillis() - baseStart) / 1000L).coerceAtLeast(0L)
+                val elapsed = currentElapsedSeconds()
                 _callUiState.value = CallUiState.Active(
                     callId = id,
                     phoneNumber = activePhoneNumber,
@@ -260,6 +369,7 @@ class TelecomCallBus @Inject constructor() {
                     speakerOn = speakerState,
                     onHold = state == Call.STATE_HOLDING,
                     durationSeconds = elapsed,
+                    direction = activeDirection,
                 )
             }
             Call.STATE_DISCONNECTED,

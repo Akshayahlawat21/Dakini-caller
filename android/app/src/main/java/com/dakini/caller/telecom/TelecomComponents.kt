@@ -25,6 +25,7 @@ interface PhoneAccountRepository {
     suspend fun discoverSimSlots(): List<SimSlotInfo>
     suspend fun listCallCapablePhoneAccounts(): List<PhoneAccountInfo>
     suspend fun resolveHandleForSlot(slotIndex: Int?): PhoneAccountHandle?
+    suspend fun resolveSlotForHandle(handle: PhoneAccountHandle?): SimSlotInfo? = null
 }
 
 interface SimSelectionManager {
@@ -81,22 +82,79 @@ class AndroidPhoneAccountRepository @Inject constructor(
 
         val subscriptionManager =
             context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-                ?: return emptyList()
-        val activeList = runCatching { subscriptionManager.activeSubscriptionInfoList }.getOrNull()
-            ?: return emptyList()
-
+        val activeList = runCatching { subscriptionManager?.activeSubscriptionInfoList }.getOrNull().orEmpty()
         val telecomAccounts = listCallCapablePhoneAccounts()
-        return activeList.sortedBy { it.simSlotIndex }.map { sub ->
-            val matchedAccount = telecomAccounts.getOrNull(sub.simSlotIndex)
-            SimSlotInfo(
-                slotIndex = sub.simSlotIndex + 1,
-                subscriptionId = sub.subscriptionId,
-                displayName = sub.displayName?.toString()?.ifBlank { "SIM ${sub.simSlotIndex + 1}" }
-                    ?: "SIM ${sub.simSlotIndex + 1}",
-                carrierName = sub.carrierName?.toString()?.ifBlank { "Carrier" } ?: "Carrier",
-                phoneAccountHandleId = matchedAccount?.handleId,
+
+        val foundSlots = mutableListOf<SimSlotInfo>()
+        val matchedHandleIds = mutableSetOf<String>()
+
+        activeList.sortedBy { it.simSlotIndex }.forEach { sub ->
+            val slotNum = sub.simSlotIndex + 1
+            val matchedAccount = telecomAccounts.firstOrNull { acc ->
+                acc.handleId == sub.subscriptionId.toString() ||
+                    acc.handleId.contains(sub.subscriptionId.toString()) ||
+                    (sub.iccId != null && acc.handleId.contains(sub.iccId))
+            } ?: telecomAccounts.getOrNull(sub.simSlotIndex) ?: telecomAccounts.getOrNull(foundSlots.size)
+
+            matchedAccount?.handleId?.let { matchedHandleIds.add(it) }
+
+            val carrier = sub.carrierName?.toString()?.takeIf { it.isNotBlank() }
+                ?: sub.displayName?.toString()?.takeIf { it.isNotBlank() }
+                ?: matchedAccount?.label?.takeIf { it.isNotBlank() }
+                ?: "SIM $slotNum"
+
+            val display = sub.displayName?.toString()?.takeIf { it.isNotBlank() }
+                ?: "SIM $slotNum"
+
+            foundSlots.add(
+                SimSlotInfo(
+                    slotIndex = slotNum,
+                    subscriptionId = sub.subscriptionId,
+                    displayName = display,
+                    carrierName = carrier,
+                    phoneAccountHandleId = matchedAccount?.handleId,
+                ),
             )
         }
+
+        // If telecomAccounts exposes accounts not matched to active subscriptions (e.g. secondary SIM on dual-SIM devices where OEM SubscriptionManager unprovisions or hides it):
+        telecomAccounts.forEachIndexed { idx, acc ->
+            val candidateSlot = acc.slotIndex ?: (idx + 1)
+            if (!matchedHandleIds.contains(acc.handleId) && foundSlots.none { it.slotIndex == candidateSlot }) {
+                val nextSlot = if (foundSlots.any { it.slotIndex == candidateSlot }) {
+                    (foundSlots.maxOfOrNull { it.slotIndex } ?: 0) + 1
+                } else {
+                    candidateSlot
+                }
+                foundSlots.add(
+                    SimSlotInfo(
+                        slotIndex = nextSlot,
+                        subscriptionId = acc.handleId.toIntOrNull() ?: nextSlot,
+                        displayName = acc.label,
+                        carrierName = acc.label,
+                        phoneAccountHandleId = acc.handleId,
+                    ),
+                )
+            }
+        }
+
+        // Fallback: If SubscriptionInfo was empty, use telecomAccounts directly
+        if (foundSlots.isEmpty() && telecomAccounts.isNotEmpty()) {
+            telecomAccounts.forEachIndexed { idx, acc ->
+                val slot = acc.slotIndex ?: (idx + 1)
+                foundSlots.add(
+                    SimSlotInfo(
+                        slotIndex = slot,
+                        subscriptionId = acc.handleId.toIntOrNull() ?: slot,
+                        displayName = acc.label,
+                        carrierName = acc.label,
+                        phoneAccountHandleId = acc.handleId,
+                    ),
+                )
+            }
+        }
+
+        return foundSlots.sortedBy { it.slotIndex }
     }
 
     @SuppressLint("MissingPermission")
@@ -134,9 +192,30 @@ class AndroidPhoneAccountRepository @Inject constructor(
 
         val telecomManager =
             context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return null
-        val handles = runCatching { telecomManager.callCapablePhoneAccounts }.getOrNull()
-            ?: return null
+        val handles = runCatching { telecomManager.callCapablePhoneAccounts }.getOrNull().orEmpty()
+        if (handles.isEmpty()) return null
+
+        val allSlots = discoverSimSlots()
+        val targetSlot = allSlots.firstOrNull { it.slotIndex == slotIndex }
+        if (targetSlot?.phoneAccountHandleId != null) {
+            val matched = handles.firstOrNull { it.id == targetSlot.phoneAccountHandleId }
+            if (matched != null) return matched
+        }
+        if (targetSlot != null) {
+            val subIdStr = targetSlot.subscriptionId.toString()
+            val matched = handles.firstOrNull { it.id == subIdStr || it.id.contains(subIdStr) }
+            if (matched != null) return matched
+        }
+
         return handles.getOrNull(slotIndex - 1) ?: handles.firstOrNull()
+    }
+
+    override suspend fun resolveSlotForHandle(handle: PhoneAccountHandle?): SimSlotInfo? {
+        if (handle == null) return null
+        val allSlots = discoverSimSlots()
+        return allSlots.firstOrNull { it.phoneAccountHandleId == handle.id }
+            ?: allSlots.firstOrNull { it.subscriptionId.toString() == handle.id || handle.id.contains(it.subscriptionId.toString()) }
+            ?: allSlots.firstOrNull()
     }
 }
 
@@ -238,16 +317,19 @@ class NativeTelecomController @Inject constructor(
         val chosenSim = sims.firstOrNull { it.slotIndex == simSlotIndex } ?: sims.firstOrNull()
         val handle = phoneAccountRepository.resolveHandleForSlot(simSlotIndex)
 
-        callBus.setPendingOutgoingCallMetadata(
-            TelecomCallBus.PendingDialMetadata(
-                phoneNumber = phoneNumber,
-                simSlot = chosenSim?.slotIndex ?: simSlotIndex,
-                carrierName = chosenSim?.carrierName,
-                phoneAccountId = handle?.id,
-                campaignId = campaignId,
-            ),
-        )
-        callBus.markPreparing(phoneNumber, chosenSim?.slotIndex ?: simSlotIndex)
+        val isDefault = callPermissionManager.isDefaultDialer()
+        if (isDefault) {
+            callBus.setPendingOutgoingCallMetadata(
+                TelecomCallBus.PendingDialMetadata(
+                    phoneNumber = phoneNumber,
+                    simSlot = chosenSim?.slotIndex ?: simSlotIndex,
+                    carrierName = chosenSim?.carrierName,
+                    phoneAccountId = handle?.id,
+                    campaignId = campaignId,
+                ),
+            )
+            callBus.markPreparing(phoneNumber, chosenSim?.slotIndex ?: simSlotIndex)
+        }
 
         val extras = Bundle().apply {
             if (handle != null) {
@@ -258,8 +340,16 @@ class NativeTelecomController @Inject constructor(
         return runCatching {
             val uri = Uri.fromParts("tel", phoneNumber, null)
             telecomManager.placeCall(uri, extras)
-            callBus.callUiState.value
+            if (!isDefault) {
+                // When Dakini is not the default dialer, the call runs in the system/stock dialer.
+                // Reset callBus to Idle so it does not remain stuck in Preparing.
+                callBus.resetToIdle()
+                CallUiState.Idle
+            } else {
+                callBus.callUiState.value
+            }
         }.getOrElse { exc ->
+            callBus.resetToIdle()
             CallUiState.Disconnected(exc.message ?: "Unable to place cellular call.")
         }
     }
