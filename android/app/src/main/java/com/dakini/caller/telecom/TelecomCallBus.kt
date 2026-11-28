@@ -27,7 +27,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class TelecomCallBus @Inject constructor(
-    @ApplicationContext private val context: Context? = null,
+    @ApplicationContext private val context: Context,
 ) {
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
@@ -140,7 +140,7 @@ class TelecomCallBus @Inject constructor(
 
         // If SIM slot was not resolved from outbound dial metadata (e.g. for incoming calls),
         // resolve it from the call's accountHandle
-        if (activeSimSlot == null && context != null) {
+        if (activeSimSlot == null) {
             val handle = call.details?.accountHandle
             if (handle != null) {
                 resolveInboundSimInfo(handle)
@@ -154,7 +154,6 @@ class TelecomCallBus @Inject constructor(
     }
 
     private fun resolveInboundSimInfo(handle: android.telecom.PhoneAccountHandle) {
-        if (context == null) return
         val subMgr = runCatching {
             context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
         }.getOrNull()

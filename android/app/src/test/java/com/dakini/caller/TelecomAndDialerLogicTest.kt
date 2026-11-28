@@ -153,7 +153,8 @@ class TelecomAndDialerLogicTest {
             override val default: CoroutineDispatcher = dispatcher
             override val main: CoroutineDispatcher = dispatcher
         }
-        val bus = TelecomCallBus()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bus = TelecomCallBus(context)
         val authRepo = object : AuthRepository {
             override val sessionState: StateFlow<AuthSessionState> =
                 MutableStateFlow(AuthSessionState.Unauthenticated())
