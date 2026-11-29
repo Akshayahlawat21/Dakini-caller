@@ -1,17 +1,22 @@
 """Environment-driven application settings (never hardcodes production secrets)."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import List
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_REPO_ROOT = _BACKEND_ROOT.parent
+
+
 class Settings(BaseSettings):
-    """Typed configuration loaded from environment variables or local backend/.env."""
+    """Typed configuration loaded from environment variables, root .env, or backend/.env."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(_BACKEND_ROOT / ".env", _REPO_ROOT / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -23,9 +28,10 @@ class Settings(BaseSettings):
     dakini_cors_origins: str = Field(default="http://localhost:3000")
     dakini_master_encryption_key: str = Field(default="")
 
-    # Supabase Auth (verification only — no service-role secret required)
+    # Supabase Auth & Storage configuration (secret key is backend-only)
     supabase_url: str = Field(default="https://aknvkjahehhbdgdlzlgx.supabase.co")
     supabase_publishable_key: str = Field(default="")
+    supabase_secret_key: str = Field(default="")
     supabase_jwks_url: str = Field(
         default="https://aknvkjahehhbdgdlzlgx.supabase.co/auth/v1/.well-known/jwks.json"
     )
@@ -34,6 +40,16 @@ class Settings(BaseSettings):
     )
     supabase_jwt_audience: str = Field(default="authenticated")
     jwks_cache_ttl_seconds: int = Field(default=300)
+
+    @model_validator(mode="after")
+    def _align_supabase_auth_urls(self) -> "Settings":
+        base = self.supabase_url.strip().rstrip("/")
+        if base:
+            if "supabase_jwks_url" not in self.model_fields_set:
+                self.supabase_jwks_url = f"{base}/auth/v1/.well-known/jwks.json"
+            if "supabase_jwt_issuer" not in self.model_fields_set:
+                self.supabase_jwt_issuer = f"{base}/auth/v1"
+        return self
 
     # Configurable Database Provider
     database_provider: str = Field(default="postgresql")

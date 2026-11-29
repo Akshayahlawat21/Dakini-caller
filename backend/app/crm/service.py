@@ -17,7 +17,7 @@ from app.core.config import Settings
 from app.crm.mapper import apply_payload_mapping
 from app.database.models import CallRecording, CrmDeliveryLog, CrmEventQueue, CrmIntegration
 from app.security.encryption import SecretEncryptor
-from app.storage.providers import DefaultRecordingStorageService, resolve_active_storage
+from app.storage.providers import DefaultRecordingStorageService, resolve_storage_for_recording
 
 
 logger = logging.getLogger("dakini.crm")
@@ -210,9 +210,11 @@ class CrmOutboxDispatcher:
         try:
             with self._client_factory() as client:
                 if multipart_recording is not None:
-                    spec, provider = resolve_active_storage(session, self._settings)
+                    _, provider = resolve_storage_for_recording(
+                        session, self._settings, multipart_recording
+                    )
                     audio_bytes = provider.get_bytes(
-                        spec.bucket_name, multipart_recording.storage_key
+                        multipart_recording.storage_bucket, multipart_recording.storage_key
                     )
                     multipart_headers = {
                         k: v for k, v in headers.items() if k.lower() != "content-type"

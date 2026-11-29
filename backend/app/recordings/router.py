@@ -36,7 +36,11 @@ from app.security.dependencies import (
     require_roles,
     resolve_target_organisation_id,
 )
-from app.storage.providers import DefaultRecordingStorageService, resolve_active_storage
+from app.storage.providers import (
+    DefaultRecordingStorageService,
+    resolve_active_storage,
+    resolve_storage_for_recording,
+)
 
 
 router = APIRouter(prefix="/recordings", tags=["recordings"])
@@ -258,7 +262,7 @@ async def upload_recording_bytes(
         raise ValidationDomainError("Recording exceeds maximum allowed size of 100 MB.")
 
     settings = resolve_settings(request)
-    spec, provider = resolve_active_storage(session, settings)
+    spec, provider = resolve_storage_for_recording(session, settings, rec)
     stored = provider.put_bytes(rec.storage_bucket, rec.storage_key, body, rec.mime_type)
 
     rec.storage_provider = spec.provider_name
@@ -285,7 +289,7 @@ def complete_recording_upload(
     call = _get_call_for_principal(session, principal, rec.call_id)
 
     settings = resolve_settings(request)
-    spec, provider = resolve_active_storage(session, settings)
+    spec, provider = resolve_storage_for_recording(session, settings, rec)
     exists, size_bytes = provider.object_exists(rec.storage_bucket, rec.storage_key)
     if not exists or size_bytes <= 0:
         raise ValidationDomainError("Uploaded recording object was not found or is empty.")
@@ -465,7 +469,7 @@ def stream_recording(
     if rec.upload_status != "available":
         raise ValidationDomainError("Recording is not available.")
 
-    _, provider = resolve_active_storage(session, settings)
+    _, provider = resolve_storage_for_recording(session, settings, rec)
     audio_bytes = provider.get_bytes(rec.storage_bucket, rec.storage_key)
     return Response(
         content=audio_bytes,
@@ -491,7 +495,7 @@ def delete_recording(
     enforce_tenant_membership(principal, rec.organisation_id)
 
     settings = resolve_settings(request)
-    _, provider = resolve_active_storage(session, settings)
+    _, provider = resolve_storage_for_recording(session, settings, rec)
     provider.delete_object(rec.storage_bucket, rec.storage_key)
 
     rec.upload_status = "deleted"

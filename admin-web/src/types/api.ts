@@ -456,7 +456,7 @@ export interface StorageConfigOut {
 }
 
 export interface StorageConfigCreate {
-  provider_name: "local_private" | "s3" | "r2" | "gcs" | "azure_blob";
+  provider_name: "local_private" | "s3" | "r2" | "gcs" | "azure_blob" | "supabase_storage";
   endpoint?: string | null;
   bucket_name: string;
   region?: string | null;

@@ -90,6 +90,7 @@ def test_settings() -> Settings:
         or Fernet.generate_key().decode(),
         database_url=test_dsn,
         test_database_url=test_dsn,
+        storage_provider="local_private",
         storage_local_root=str(BACKEND_ROOT / ".local_test_storage"),
     )
 

@@ -32,7 +32,7 @@ router = APIRouter(prefix="/storage", tags=["storage-configuration"])
 class StorageConfigCreate(BaseModel):
     provider_name: str = Field(
         default="local_private",
-        pattern=r"^(local_private|s3|r2|gcs|azure_blob)$",
+        pattern=r"^(local_private|s3|r2|gcs|azure_blob|supabase_storage)$",
     )
     endpoint: str | None = Field(default=None, max_length=512)
     bucket_name: str = Field(min_length=1, max_length=128)
@@ -115,13 +115,19 @@ def save_candidate_storage_config(
     """Encrypt and save candidate storage configuration without switching active storage."""
     settings = resolve_settings(request)
     encryptor = SecretEncryptor(settings.dakini_master_encryption_key)
+    resolved_endpoint = payload.endpoint or (
+        settings.supabase_url if payload.provider_name == "supabase_storage" else None
+    )
+    resolved_secret = payload.secret_key or (
+        settings.supabase_secret_key if payload.provider_name == "supabase_storage" else ""
+    )
     encrypted_creds = encryptor.encrypt(
-        json.dumps({"access_key": payload.access_key, "secret_key": payload.secret_key})
+        json.dumps({"access_key": payload.access_key, "secret_key": resolved_secret})
     )
 
     row = StorageConfiguration(
         provider_name=payload.provider_name,
-        endpoint=payload.endpoint,
+        endpoint=resolved_endpoint,
         bucket_name=payload.bucket_name,
         region=payload.region,
         encrypted_credentials=encrypted_creds,
@@ -152,14 +158,20 @@ def test_storage_connection(
     session: Session = Depends(get_db_session),
 ) -> StorageHealthOut:
     settings = resolve_settings(request)
+    resolved_endpoint = payload.endpoint or (
+        settings.supabase_url if payload.provider_name == "supabase_storage" else None
+    )
+    resolved_secret = payload.secret_key or (
+        settings.supabase_secret_key if payload.provider_name == "supabase_storage" else ""
+    )
     spec = StorageConfigSpec(
         provider_name=payload.provider_name,
         bucket_name=payload.bucket_name,
-        endpoint=payload.endpoint,
+        endpoint=resolved_endpoint,
         region=payload.region,
         local_root=settings.storage_local_root,
         access_key=payload.access_key,
-        secret_key=payload.secret_key,
+        secret_key=resolved_secret,
         retention_days=payload.retention_days,
     )
     res = DefaultStorageConnectionManager().test_connection(spec)

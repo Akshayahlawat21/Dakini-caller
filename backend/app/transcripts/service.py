@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.crm.service import enqueue_crm_events
 from app.database.models import CallLog, CallRecording, CallTranscript
-from app.storage.providers import resolve_active_storage
+from app.storage.providers import resolve_storage_for_recording
 from app.transcription.providers import build_transcription_provider, resolve_transcription_spec
 
 
@@ -52,8 +52,8 @@ def process_transcript_job(
     session.flush()
 
     try:
-        storage_spec, storage_provider = resolve_active_storage(session, settings)
-        audio_bytes = storage_provider.get_bytes(storage_spec.bucket_name, recording.storage_key)
+        _, storage_provider = resolve_storage_for_recording(session, settings, recording)
+        audio_bytes = storage_provider.get_bytes(recording.storage_bucket, recording.storage_key)
         output = provider.transcribe(
             audio_bytes,
             filename=f"{recording.id}.{recording.storage_key.rsplit('.', 1)[-1]}",

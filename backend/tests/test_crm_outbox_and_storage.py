@@ -199,3 +199,96 @@ def test_storage_configuration_rbac_health_usage_and_preview(client, keyset, see
     )
     assert preview.status_code == 200
     assert preview.json()["destructive_changes" if "destructive_changes" in preview.json() else "destructive_delete_enabled"] is False
+
+
+def test_supabase_storage_provider_handles_sb_secret_and_crud_operations() -> None:
+    import httpx
+    import pytest
+
+    from app.core.config import Settings
+    from app.core.errors import NotFoundError
+    from app.storage.interfaces import StorageConfigSpec
+    from app.storage.providers import DefaultStorageConnectionManager, SupabaseStorageProvider
+
+    objects: dict[tuple[str, str], tuple[bytes, str]] = {}
+    seen_requests: list[tuple[str, str, dict[str, str]]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append((request.method, str(request.url), dict(request.headers)))
+        assert request.headers.get("apikey") == "sb_secret_unit_test_key"
+        assert "authorization" not in {k.lower() for k in request.headers.keys()}
+
+        path = request.url.path
+        if path == "/storage/v1/bucket/call_recordings" and request.method == "GET":
+            return httpx.Response(200, json={"id": "call_recordings", "name": "call_recordings", "public": False})
+
+        prefix = "/storage/v1/object/call_recordings/"
+        if path.startswith(prefix):
+            obj_key = path[len(prefix):]
+            if request.method == "POST":
+                assert request.headers.get("x-upsert") == "true"
+                objects[("call_recordings", obj_key)] = (
+                    request.content,
+                    request.headers.get("content-type", "application/octet-stream"),
+                )
+                return httpx.Response(200, json={"Key": f"call_recordings/{obj_key}"})
+            if request.method == "HEAD":
+                if ("call_recordings", obj_key) not in objects:
+                    return httpx.Response(404)
+                data, ctype = objects[("call_recordings", obj_key)]
+                return httpx.Response(200, headers={"Content-Length": str(len(data)), "Content-Type": ctype})
+            if request.method == "GET":
+                if ("call_recordings", obj_key) not in objects:
+                    return httpx.Response(404, json={"statusCode": "404", "error": "not_found", "message": "Object not found"})
+                data, ctype = objects[("call_recordings", obj_key)]
+                return httpx.Response(200, content=data, headers={"Content-Type": ctype})
+            if request.method == "DELETE":
+                objects.pop(("call_recordings", obj_key), None)
+                return httpx.Response(200, json={"message": "Successfully deleted"})
+
+        return httpx.Response(404, json={"error": "not_found"})
+
+    transport = httpx.MockTransport(_handler)
+    spec = StorageConfigSpec(
+        provider_name="supabase_storage",
+        bucket_name="call_recordings",
+        endpoint="https://ouyvojbkllqiuvehxoah.supabase.co",
+        secret_key="sb_secret_unit_test_key",
+    )
+    provider = SupabaseStorageProvider(
+        spec,
+        http_client_factory=lambda: httpx.Client(transport=transport),
+    )
+
+    health = provider.check_health("call_recordings")
+    assert health.healthy is True
+    assert health.provider_name == "supabase_storage"
+
+    stored = provider.put_bytes("call_recordings", "org/o1/calls/2026/11/c1/r1.m4a", b"M4A_BYTES_1234", "audio/mp4")
+    assert stored.size_bytes == 14
+
+    exists, size = provider.object_exists("call_recordings", "org/o1/calls/2026/11/c1/r1.m4a")
+    assert exists is True
+    assert size == 14
+
+    assert provider.get_bytes("call_recordings", "org/o1/calls/2026/11/c1/r1.m4a") == b"M4A_BYTES_1234"
+
+    provider.delete_object("call_recordings", "org/o1/calls/2026/11/c1/r1.m4a")
+    exists_after, _ = provider.object_exists("call_recordings", "org/o1/calls/2026/11/c1/r1.m4a")
+    assert exists_after is False
+
+    with pytest.raises(NotFoundError):
+        provider.get_bytes("call_recordings", "org/o1/calls/2026/11/c1/r1.m4a")
+
+    built = DefaultStorageConnectionManager().build_provider(spec)
+    assert isinstance(built, SupabaseStorageProvider)
+
+    cfg = Settings(
+        _env_file=None,
+        supabase_url="https://ouyvojbkllqiuvehxoah.supabase.co",
+        supabase_secret_key="sb_secret_unit_test_key",
+        storage_provider="supabase_storage",
+        storage_bucket="call_recordings",
+    )
+    assert cfg.supabase_jwks_url == "https://ouyvojbkllqiuvehxoah.supabase.co/auth/v1/.well-known/jwks.json"
+    assert cfg.supabase_jwt_issuer == "https://ouyvojbkllqiuvehxoah.supabase.co/auth/v1"

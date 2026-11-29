@@ -1,4 +1,4 @@
-"""LocalPrivate and S3-compatible StorageProvider implementations + signed access."""
+"""LocalPrivate, Supabase Storage, and S3-compatible StorageProvider implementations + signed access."""
 
 from datetime import datetime, timezone
 import hashlib
@@ -6,7 +6,7 @@ import hmac
 import json
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote, urlparse
 from uuid import UUID
 
@@ -276,12 +276,193 @@ class S3CompatibleStorageProvider(StorageProvider):
         return 0, 0
 
 
+class SupabaseStorageProvider(StorageProvider):
+    """Supabase Storage REST API provider using server-side secret key (never exposed to clients)."""
+
+    def __init__(
+        self,
+        spec: StorageConfigSpec,
+        http_client_factory: Callable[[], httpx.Client] | None = None,
+    ) -> None:
+        self._spec = spec
+        raw_base = (spec.endpoint or "").strip().rstrip("/")
+        if raw_base.endswith("/storage/v1"):
+            raw_base = raw_base[: -len("/storage/v1")]
+        self._project_url = raw_base
+        self._storage_base = f"{raw_base}/storage/v1" if raw_base else ""
+        self._http_client_factory = http_client_factory or (lambda: httpx.Client(timeout=30.0))
+
+    @property
+    def provider_name(self) -> str:
+        return "supabase_storage"
+
+    def _headers(self, content_type: str | None = None) -> dict[str, str]:
+        if not self._storage_base:
+            raise ValidationDomainError(
+                "SUPABASE_URL (or storage endpoint) is required for supabase_storage."
+            )
+        key = (self._spec.secret_key or "").strip()
+        if not key:
+            raise ValidationDomainError(
+                "SUPABASE_SECRET_KEY (or storage secret key) is required for supabase_storage."
+            )
+        headers: dict[str, str] = {"apikey": key}
+        # Legacy service_role JWTs use Bearer auth too; new sb_secret_ keys are non-JWT keys.
+        if key.count(".") == 2 and not key.startswith("sb_"):
+            headers["Authorization"] = f"Bearer {key}"
+        if content_type:
+            headers["Content-Type"] = content_type
+        return headers
+
+    def _object_url(self, bucket: str, key: str) -> str:
+        clean_bucket = quote(bucket.strip("/"), safe="")
+        clean_key = quote(key.lstrip("/"), safe="/")
+        return f"{self._storage_base}/object/{clean_bucket}/{clean_key}"
+
+    def _object_info_url(self, bucket: str, key: str) -> str:
+        clean_bucket = quote(bucket.strip("/"), safe="")
+        clean_key = quote(key.lstrip("/"), safe="/")
+        return f"{self._storage_base}/object/info/{clean_bucket}/{clean_key}"
+
+    @staticmethod
+    def _is_not_found(resp: httpx.Response) -> bool:
+        return resp.status_code == 404 or (
+            resp.status_code == 400 and "not found" in resp.text.lower()
+        )
+
+    @staticmethod
+    def _parse_object_info_size(info_resp: httpx.Response) -> int:
+        if info_resp.status_code != 200:
+            return 0
+        info = info_resp.json()
+        if not isinstance(info, dict):
+            return 0
+        meta = info.get("metadata")
+        meta_size = meta.get("size") if isinstance(meta, dict) else None
+        return int(meta_size or info.get("size") or 0)
+
+    def put_bytes(self, bucket: str, key: str, data: bytes, content_type: str) -> StoredObjectInfo:
+        url = self._object_url(bucket, key)
+        headers = self._headers(content_type=content_type or "application/octet-stream")
+        headers["x-upsert"] = "true"
+        with self._http_client_factory() as client:
+            resp = client.post(url, content=data, headers=headers)
+        if resp.status_code >= 400:
+            raise ValidationDomainError(
+                f"Supabase storage upload failed (HTTP {resp.status_code}): {resp.text[:300]}"
+            )
+        return StoredObjectInfo(
+            storage_key=key,
+            size_bytes=len(data),
+            sha256_checksum=_sha256_hex(data),
+        )
+
+    def get_bytes(self, bucket: str, key: str) -> bytes:
+        url = self._object_url(bucket, key)
+        headers = self._headers()
+        with self._http_client_factory() as client:
+            resp = client.get(url, headers=headers)
+        if self._is_not_found(resp):
+            raise NotFoundError("Recording object not found in Supabase storage.")
+        if resp.status_code >= 400:
+            raise ValidationDomainError(
+                f"Supabase storage download failed (HTTP {resp.status_code}): {resp.text[:300]}"
+            )
+        return resp.content
+
+    def object_exists(self, bucket: str, key: str) -> tuple[bool, int]:
+        url = self._object_url(bucket, key)
+        headers = self._headers()
+        with self._http_client_factory() as client:
+            resp = client.head(url, headers=headers)
+            if resp.status_code == 200:
+                size = int(resp.headers.get("Content-Length") or resp.headers.get("content-length") or 0)
+                if size > 0:
+                    return True, size
+                resolved = self._parse_object_info_size(
+                    client.get(self._object_info_url(bucket, key), headers=headers)
+                )
+                if resolved > 0:
+                    return True, resolved
+                obj_resp = client.get(url, headers=headers)
+                return (True, len(obj_resp.content)) if obj_resp.status_code == 200 else (True, 0)
+            if self._is_not_found(resp):
+                return False, 0
+            if resp.status_code == 405:
+                info_resp = client.get(self._object_info_url(bucket, key), headers=headers)
+                if info_resp.status_code == 200:
+                    return True, self._parse_object_info_size(info_resp)
+                if self._is_not_found(info_resp):
+                    return False, 0
+            raise ValidationDomainError(
+                f"Supabase object check failed (HTTP {resp.status_code}): {resp.text[:300]}"
+            )
+
+    def delete_object(self, bucket: str, key: str) -> None:
+        url = self._object_url(bucket, key)
+        headers = self._headers()
+        with self._http_client_factory() as client:
+            resp = client.delete(url, headers=headers)
+        if resp.status_code in (200, 204) or self._is_not_found(resp):
+            return
+        raise ValidationDomainError(
+            f"Supabase storage delete failed (HTTP {resp.status_code}): {resp.text[:300]}"
+        )
+
+    def check_health(self, bucket: str) -> StorageHealthResult:
+        started = time.perf_counter()
+        try:
+            headers = self._headers()
+        except ValidationDomainError as exc:
+            return StorageHealthResult(
+                healthy=False,
+                provider_name=self.provider_name,
+                latency_ms=0,
+                details=exc.message,
+            )
+
+        bucket_url = f"{self._storage_base}/bucket/{quote(bucket.strip('/'), safe='')}"
+        try:
+            with self._http_client_factory() as client:
+                resp = client.get(bucket_url, headers=headers)
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            if resp.status_code == 200:
+                info = resp.json()
+                is_public = info.get("public") if isinstance(info, dict) else None
+                return StorageHealthResult(
+                    healthy=True,
+                    provider_name=self.provider_name,
+                    latency_ms=latency_ms,
+                    details=f"Supabase bucket '{bucket}' reachable (public={is_public}).",
+                )
+            return StorageHealthResult(
+                healthy=False,
+                provider_name=self.provider_name,
+                latency_ms=latency_ms,
+                details=f"Supabase bucket '{bucket}' check returned HTTP {resp.status_code}: {resp.text[:200]}",
+            )
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            return StorageHealthResult(
+                healthy=False,
+                provider_name=self.provider_name,
+                latency_ms=latency_ms,
+                details=f"Connection error: {type(exc).__name__}",
+            )
+
+    def get_usage_bytes(self, bucket: str) -> tuple[int, int]:
+        # Object-level totals are tracked authoritatively in call_recordings.
+        return 0, 0
+
+
 class DefaultStorageConnectionManager(StorageConnectionManager):
     """Factory and connection tester for configured StorageProviders."""
 
     def build_provider(self, spec: StorageConfigSpec) -> StorageProvider:
         if spec.provider_name == "local_private":
             return LocalPrivateStorageProvider(spec.local_root)
+        if spec.provider_name == "supabase_storage":
+            return SupabaseStorageProvider(spec)
         if spec.provider_name in ("s3", "r2", "gcs", "azure_blob"):
             return S3CompatibleStorageProvider(spec)
         raise ValidationDomainError(f"Unsupported storage provider '{spec.provider_name}'.")
@@ -374,7 +555,7 @@ def resolve_active_storage(
     session: Session,
     settings: Settings,
 ) -> tuple[StorageConfigSpec, StorageProvider]:
-    """Resolve active StorageConfiguration row or fallback to settings local_private."""
+    """Resolve active StorageConfiguration row or fallback to configured environment storage."""
     active_row = session.execute(
         select(StorageConfiguration)
         .where(StorageConfiguration.is_active.is_(True))
@@ -388,29 +569,96 @@ def resolve_active_storage(
                 active_row.encrypted_credentials
             )
             creds = json.loads(decrypted)
+        endpoint = active_row.endpoint
+        secret_key = creds.get("secret_key", "")
+        if active_row.provider_name == "supabase_storage":
+            endpoint = endpoint or settings.supabase_url or None
+            secret_key = secret_key or settings.supabase_secret_key
         spec = StorageConfigSpec(
             provider_name=active_row.provider_name,
             bucket_name=active_row.bucket_name,
-            endpoint=active_row.endpoint,
+            endpoint=endpoint,
             region=active_row.region,
             local_root=settings.storage_local_root,
             access_key=creds.get("access_key", ""),
-            secret_key=creds.get("secret_key", ""),
+            secret_key=secret_key,
             retention_days=active_row.retention_days,
         )
     else:
+        endpoint = settings.storage_endpoint or None
+        secret_key = settings.storage_secret_key
+        if settings.storage_provider == "supabase_storage":
+            endpoint = endpoint or settings.supabase_url or None
+            secret_key = secret_key or settings.supabase_secret_key
         spec = StorageConfigSpec(
             provider_name=settings.storage_provider,
             bucket_name=settings.storage_bucket,
-            endpoint=settings.storage_endpoint or None,
+            endpoint=endpoint,
             region=settings.storage_region or None,
             local_root=settings.storage_local_root,
             access_key=settings.storage_access_key,
-            secret_key=settings.storage_secret_key,
+            secret_key=secret_key,
         )
 
     provider = DefaultStorageConnectionManager().build_provider(spec)
     return spec, provider
+
+
+def resolve_storage_for_recording(
+    session: Session,
+    settings: Settings,
+    recording: CallRecording,
+) -> tuple[StorageConfigSpec, StorageProvider]:
+    """Resolve the StorageProvider that owns an existing CallRecording row."""
+    active_spec, active_provider = resolve_active_storage(session, settings)
+    if recording.storage_provider == active_spec.provider_name:
+        return active_spec, active_provider
+
+    if recording.storage_provider == "local_private":
+        spec = StorageConfigSpec(
+            provider_name="local_private",
+            bucket_name=recording.storage_bucket,
+            local_root=settings.storage_local_root,
+        )
+        return spec, DefaultStorageConnectionManager().build_provider(spec)
+
+    if recording.storage_provider == "supabase_storage":
+        spec = StorageConfigSpec(
+            provider_name="supabase_storage",
+            bucket_name=recording.storage_bucket,
+            endpoint=settings.storage_endpoint or settings.supabase_url or None,
+            secret_key=settings.storage_secret_key or settings.supabase_secret_key,
+        )
+        return spec, DefaultStorageConnectionManager().build_provider(spec)
+
+    matching_row = session.execute(
+        select(StorageConfiguration)
+        .where(
+            StorageConfiguration.provider_name == recording.storage_provider,
+            StorageConfiguration.bucket_name == recording.storage_bucket,
+        )
+        .order_by(StorageConfiguration.updated_at.desc())
+    ).scalar_one_or_none()
+    if matching_row is not None:
+        creds: dict[str, str] = {}
+        if matching_row.encrypted_credentials and settings.dakini_master_encryption_key:
+            decrypted = SecretEncryptor(settings.dakini_master_encryption_key).decrypt(
+                matching_row.encrypted_credentials
+            )
+            creds = json.loads(decrypted)
+        spec = StorageConfigSpec(
+            provider_name=matching_row.provider_name,
+            bucket_name=matching_row.bucket_name,
+            endpoint=matching_row.endpoint,
+            region=matching_row.region,
+            local_root=settings.storage_local_root,
+            access_key=creds.get("access_key", ""),
+            secret_key=creds.get("secret_key", ""),
+            retention_days=matching_row.retention_days,
+        )
+        return spec, DefaultStorageConnectionManager().build_provider(spec)
+
+    return active_spec, active_provider
 
 
 def compute_storage_usage(session: Session, provider: StorageProvider, bucket: str) -> tuple[int, int]:

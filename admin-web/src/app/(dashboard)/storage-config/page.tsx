@@ -17,9 +17,9 @@ export default function StorageConfigPage() {
   const { notify } = useToast();
   const queryClient = useQueryClient();
 
-  const [provider, setProvider] = useState<
-    "local_private" | "s3" | "r2" | "gcs" | "azure_blob"
-  >("local_private");
+  const [provider, setProvider] = useState <
+  "local_private" | "s3" | "r2" | "gcs" | "azure_blob" | "supabase_storage"
+    > ("local_private");
   const [endpoint, setEndpoint] = useState("");
   const [bucket, setBucket] = useState("dakini-recordings");
   const [region, setRegion] = useState("us-east-1");
@@ -203,16 +203,18 @@ export default function StorageConfigPage() {
               onChange={(e) =>
                 setProvider(
                   e.target.value as
-                    | "local_private"
-                    | "s3"
-                    | "r2"
-                    | "gcs"
-                    | "azure_blob"
+                  | "local_private"
+                  | "s3"
+                  | "r2"
+                  | "gcs"
+                  | "azure_blob"
+                  | "supabase_storage"
                 )
               }
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               <option value="local_private">Local Private</option>
+              <option value="supabase_storage">Supabase Storage</option>
               <option value="s3">Amazon S3</option>
               <option value="r2">Cloudflare R2</option>
               <option value="gcs">Google Cloud Storage</option>
@@ -225,7 +227,11 @@ export default function StorageConfigPage() {
               type="text"
               value={endpoint}
               onChange={(e) => setEndpoint(e.target.value)}
-              placeholder="https://s3.us-east-1.amazonaws.com"
+              placeholder={
+                provider === "supabase_storage"
+                  ? "https://<project>.supabase.co (uses SUPABASE_URL if blank)"
+                  : "https://s3.us-east-1.amazonaws.com"
+              }
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
@@ -280,11 +286,10 @@ export default function StorageConfigPage() {
 
         {testResult && (
           <div
-            className={`mt-4 flex items-center gap-2 rounded-lg border p-3 text-xs ${
-              testResult.healthy
+            className={`mt-4 flex items-center gap-2 rounded-lg border p-3 text-xs ${testResult.healthy
                 ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                 : "border-red-200 bg-red-50 text-red-800"
-            }`}
+              }`}
           >
             {testResult.healthy ? (
               <CheckCircle2 className="h-4 w-4 shrink-0" />
