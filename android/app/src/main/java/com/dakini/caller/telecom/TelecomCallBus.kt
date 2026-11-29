@@ -67,6 +67,9 @@ class TelecomCallBus @Inject constructor() {
     private var speakerState: Boolean = false
 
     @Volatile
+    private var activeCaptureMode: String = "unsupported"
+
+    @Volatile
     private var pendingDialMetadata: PendingDialMetadata? = null
 
     @Volatile
@@ -116,8 +119,14 @@ class TelecomCallBus @Inject constructor() {
         pendingDialMetadata = null
 
         createdEpochMs = System.currentTimeMillis()
-        connectedEpochMs = 0L
-        wasAnswered = state == Call.STATE_ACTIVE
+        if (state == Call.STATE_ACTIVE) {
+            wasAnswered = true
+            connectedEpochMs = createdEpochMs
+        } else {
+            wasAnswered = false
+            connectedEpochMs = 0L
+        }
+        activeCaptureMode = "unsupported"
         publishState(state)
     }
 
@@ -168,6 +177,7 @@ class TelecomCallBus @Inject constructor() {
 
         activeCall = null
         activeCallId = null
+        activeCaptureMode = "unsupported"
         _callUiState.value = CallUiState.Disconnected(
             call.details?.disconnectCause?.label?.toString()?.ifBlank { "Call ended ($outcome)" }
                 ?: "Call ended ($outcome)",
@@ -230,6 +240,15 @@ class TelecomCallBus @Inject constructor() {
         }
     }
 
+    fun updateCaptureMode(callId: String, captureMode: String) {
+        if (activeCallId != callId) return
+        activeCaptureMode = captureMode
+        val current = _callUiState.value
+        if (current is CallUiState.Active && current.callId == callId) {
+            _callUiState.value = current.copy(captureMode = captureMode)
+        }
+    }
+
     private fun publishState(state: Int) {
         val id = activeCallId ?: return
         when (state) {
@@ -260,6 +279,8 @@ class TelecomCallBus @Inject constructor() {
                     speakerOn = speakerState,
                     onHold = state == Call.STATE_HOLDING,
                     durationSeconds = elapsed,
+                    captureMode = activeCaptureMode,
+                    direction = activeDirection,
                 )
             }
             Call.STATE_DISCONNECTED,

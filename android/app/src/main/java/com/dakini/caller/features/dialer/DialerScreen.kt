@@ -20,8 +20,10 @@ import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,6 +95,12 @@ fun DialerScreen(
         viewModel.refreshTelecomState()
     }
 
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onMicPermissionResult(granted)
+    }
+
     DialerScreenContent(
         uiState = uiState,
         sims = sims,
@@ -116,6 +124,10 @@ fun DialerScreen(
                 defaultDialerLauncher.launch(intent)
             }
         },
+        onRequestMicPermission = {
+            micPermissionLauncher.launch(viewModel.recordingPermission())
+        },
+        onAcceptRecordingConsent = viewModel::acceptRecordingConsent,
         onOpenOngoingCall = {
             context.startActivity(
                 Intent(context, OngoingCallActivity::class.java).apply {
@@ -141,6 +153,8 @@ fun DialerScreenContent(
     onSelectContact: (ContactEntity) -> Unit,
     onRequestPermissions: () -> Unit,
     onRequestDefaultDialer: () -> Unit = {},
+    onRequestMicPermission: () -> Unit = {},
+    onAcceptRecordingConsent: () -> Unit = {},
     onOpenOngoingCall: () -> Unit = {},
     onCallClick: () -> Unit,
 ) {
@@ -176,6 +190,34 @@ fun DialerScreenContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Set as Default Dialer")
+            }
+        }
+
+        if (uiState.recordingPolicyEnabled && !uiState.recordAudioGranted) {
+            DakiniNoticeBanner(
+                title = "Microphone Permission Needed for Recording",
+                message = "Org recording is enabled. Android restricts two-way PSTN audio for standard apps; grant Microphone access for Employee Mic Only (uplink) recording.",
+                tone = NoticeTone.INFO,
+                icon = Icons.Outlined.Mic,
+            )
+            OutlinedButton(
+                onClick = onRequestMicPermission,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Allow Microphone Recording")
+            }
+        } else if (uiState.recordingPolicyEnabled && uiState.recordAudioGranted && !uiState.recordingConsentAccepted) {
+            DakiniNoticeBanner(
+                title = "Recording Consent Required",
+                message = "Acknowledge company call recording policy before audio capture starts on SIM calls.",
+                tone = NoticeTone.WARNING,
+                icon = Icons.Outlined.VerifiedUser,
+            )
+            OutlinedButton(
+                onClick = onAcceptRecordingConsent,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Acknowledge Recording Policy")
             }
         }
 

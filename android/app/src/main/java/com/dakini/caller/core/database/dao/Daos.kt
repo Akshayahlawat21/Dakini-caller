@@ -17,6 +17,12 @@ interface CallLogDao {
     @Query("SELECT * FROM call_logs ORDER BY started_at_epoch_ms DESC")
     fun observeAll(): Flow<List<CallLogEntity>>
 
+    @Query("SELECT * FROM call_logs WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): CallLogEntity?
+
+    @Query("SELECT * FROM call_logs WHERE server_call_id = :serverCallId LIMIT 1")
+    suspend fun getByServerCallId(serverCallId: String): CallLogEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: CallLogEntity)
 
@@ -44,6 +50,12 @@ interface ContactDao {
 interface RecordingMetadataDao {
     @Query("SELECT * FROM recording_metadata ORDER BY created_at_epoch_ms DESC")
     fun observeAll(): Flow<List<RecordingMetadataEntity>>
+
+    @Query("SELECT * FROM recording_metadata WHERE call_id = :callId LIMIT 1")
+    suspend fun getByCallId(callId: String): RecordingMetadataEntity?
+
+    @Query("SELECT * FROM recording_metadata WHERE server_recording_id = :serverRecordingId LIMIT 1")
+    suspend fun getByServerRecordingId(serverRecordingId: String): RecordingMetadataEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: RecordingMetadataEntity)
@@ -78,6 +90,13 @@ interface PendingSyncDao {
             "ORDER BY created_at_epoch_ms ASC LIMIT :limit",
     )
     suspend fun claimDueItems(nowMs: Long, limit: Int = 25): List<PendingSyncEntity>
+
+    @Query(
+        "SELECT * FROM pending_sync_queue " +
+            "WHERE status IN ('PENDING', 'FAILED') " +
+            "ORDER BY created_at_epoch_ms ASC LIMIT :limit",
+    )
+    suspend fun claimAllPendingOrFailed(limit: Int = 50): List<PendingSyncEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(entity: PendingSyncEntity): Long

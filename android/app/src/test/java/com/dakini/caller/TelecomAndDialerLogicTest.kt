@@ -1,5 +1,7 @@
 package com.dakini.caller
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
 import android.telecom.PhoneAccountHandle
 import androidx.test.core.app.ApplicationProvider
@@ -46,6 +48,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -133,6 +136,65 @@ class TelecomAndDialerLogicTest {
         )
         assertEquals("unsupported", manager.startCaptureIfPermitted("call-1"))
         assertNull(manager.stopAndQueueIfCaptured("call-1", 15))
+    }
+
+    @Test
+    fun `recording capability reports uplink only when RECORD_AUDIO is granted and enforces policy and consent`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+
+        val checker = AndroidRecordingCapabilityChecker(app)
+        val report = checker.inspectCapability()
+        assertEquals(RecordingCapabilityState.UPLINK_ONLY_SUPPORTED, report.state)
+        assertTrue(report.explanation.contains("Employee Mic Only"))
+
+        val sessionStore = InMemorySessionStore()
+        val appConfigRepo = object : AppConfigRepository {
+            override suspend fun refreshBootstrapConfig(): BootstrapConfig = error("unused")
+            override fun observeBootstrapConfig() = sessionStore.observeBootstrapConfig()
+        }
+        val recDao = object : RecordingMetadataDao {
+            override fun observeAll() = flowOf(emptyList<RecordingMetadataEntity>())
+            override suspend fun upsert(entity: RecordingMetadataEntity) = Unit
+            override suspend fun clearAll() = Unit
+        }
+        val syncRepo = object : SyncQueueRepository {
+            override fun observePendingCount() = flowOf(0)
+            override fun observeQueueItems() = flowOf(emptyList<PendingSyncEntity>())
+            override suspend fun enqueue(entityType: String, entityId: String, payloadJson: String) =
+                PendingSyncEntity("1", entityType, entityId, "k", payloadJson, SyncStatus.PENDING.name, 0, 0L, null, 0L, 0L)
+            override suspend fun scheduleImmediateSync() = Unit
+        }
+
+        val manager = RecordingCaptureManager(
+            context = app,
+            capabilityChecker = checker,
+            appConfigRepository = appConfigRepo,
+            sessionStore = sessionStore,
+            recordingMetadataDao = recDao,
+            syncQueueRepository = syncRepo,
+            json = Json,
+        )
+
+        assertEquals("disabled", manager.evaluateCaptureMode())
+
+        sessionStore.saveBootstrapConfig(
+            BootstrapConfig(
+                organisationId = "org-1",
+                configVersion = 1,
+                featureFlags = emptyMap(),
+                enabledModules = listOf("dialer"),
+                recordingEnabled = true,
+                transcriptionEnabled = false,
+                campaignsEnabled = true,
+                minAndroidVersion = "1.0.0",
+                maintenanceMode = false,
+            ),
+        )
+        assertEquals("consent_required", manager.evaluateCaptureMode())
+
+        sessionStore.setConsentNoticeAccepted(true)
+        assertEquals("uplink_only", manager.evaluateCaptureMode())
     }
 
     @Test

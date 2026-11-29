@@ -32,6 +32,7 @@ import com.dakini.caller.core.designsystem.DakiniNoticeBanner
 import com.dakini.caller.core.designsystem.DakiniSectionCard
 import com.dakini.caller.core.designsystem.DakiniStatusPill
 import com.dakini.caller.core.designsystem.NoticeTone
+import com.dakini.caller.core.network.ApiErrorParser
 import com.dakini.caller.domain.repositories.CallHistoryRepository
 import com.dakini.caller.domain.repositories.SyncQueueRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,9 +62,20 @@ class CallHistoryViewModel @Inject constructor(
     fun triggerSync() {
         viewModelScope.launch {
             syncQueueRepository.scheduleImmediateSync()
+            val flushResult = runCatching { syncQueueRepository.flushPendingNow() }.getOrNull()
             runCatching { callHistoryRepository.syncFromBackend() }
-                .onSuccess { count -> _syncNotice.value = "Synchronized $count server call logs." }
-                .onFailure { exc -> _syncNotice.value = exc.message ?: "Offline; sync queued." }
+                .onSuccess { count ->
+                    _syncNotice.value = when {
+                        flushResult != null && flushResult.failedCount > 0 ->
+                            "Synced $count server call logs (${flushResult.failedCount} queued op(s) failed: ${flushResult.lastError ?: "Check connection"})."
+                        flushResult != null && flushResult.syncedCount > 0 ->
+                            "Uploaded ${flushResult.syncedCount} call op(s); synchronized $count server call logs."
+                        else -> "Synchronized $count server call logs."
+                    }
+                }
+                .onFailure { exc ->
+                    _syncNotice.value = ApiErrorParser.toUserMessage(exc)
+                }
         }
     }
 }

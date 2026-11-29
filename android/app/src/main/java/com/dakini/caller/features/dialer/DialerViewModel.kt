@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dakini.caller.core.database.entity.ContactEntity
 import com.dakini.caller.core.datastore.SessionStore
+import com.dakini.caller.core.permissions.PermissionChecker
+import com.dakini.caller.domain.repositories.AppConfigRepository
 import com.dakini.caller.domain.repositories.ContactsRepository
+import com.dakini.caller.domain.repositories.DeviceRepository
 import com.dakini.caller.telecom.CallManager
 import com.dakini.caller.telecom.CallPermissionManager
 import com.dakini.caller.telecom.CallUiState
@@ -45,6 +48,9 @@ data class DialerUiState(
     val hasCallingPermissions: Boolean = false,
     val isDefaultDialer: Boolean = false,
     val activeCampaignId: String? = null,
+    val recordingPolicyEnabled: Boolean = false,
+    val recordAudioGranted: Boolean = false,
+    val recordingConsentAccepted: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,6 +59,9 @@ class DialerViewModel @Inject constructor(
     private val callManager: CallManager,
     private val simSelectionManager: SimSelectionManager,
     private val callPermissionManager: CallPermissionManager,
+    private val permissionChecker: PermissionChecker,
+    private val appConfigRepository: AppConfigRepository,
+    private val deviceRepository: DeviceRepository,
     private val contactsRepository: ContactsRepository,
     private val sessionStore: SessionStore,
 ) : ViewModel() {
@@ -61,6 +70,7 @@ class DialerViewModel @Inject constructor(
         DialerUiState(
             hasCallingPermissions = callPermissionManager.hasCallingPermissions(),
             isDefaultDialer = callPermissionManager.isDefaultDialer(),
+            recordAudioGranted = permissionChecker.currentSnapshot().recordAudioGranted,
         ),
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
@@ -82,14 +92,48 @@ class DialerViewModel @Inject constructor(
 
     init {
         refreshTelecomState()
+        viewModelScope.launch {
+            appConfigRepository.observeBootstrapConfig().collect { cfg ->
+                _uiState.update { it.copy(recordingPolicyEnabled = cfg?.recordingEnabled == true) }
+            }
+        }
+        viewModelScope.launch {
+            sessionStore.observeConsentNoticeAccepted().collect { accepted ->
+                _uiState.update { it.copy(recordingConsentAccepted = accepted) }
+            }
+        }
     }
 
     fun refreshTelecomState() {
         val granted = callPermissionManager.hasCallingPermissions()
         val isDefault = callPermissionManager.isDefaultDialer()
-        _uiState.update { it.copy(hasCallingPermissions = granted, isDefaultDialer = isDefault) }
+        val micGranted = permissionChecker.currentSnapshot().recordAudioGranted
+        _uiState.update {
+            it.copy(
+                hasCallingPermissions = granted,
+                isDefaultDialer = isDefault,
+                recordAudioGranted = micGranted,
+            )
+        }
         viewModelScope.launch {
             simSelectionManager.refreshSims()
+        }
+    }
+
+    fun recordingPermission(): String = permissionChecker.requiredPermissionForRecording()
+
+    fun onMicPermissionResult(granted: Boolean) {
+        refreshTelecomState()
+        if (granted) {
+            viewModelScope.launch {
+                runCatching { deviceRepository.registerCurrentDevice() }
+            }
+        }
+    }
+
+    fun acceptRecordingConsent() {
+        viewModelScope.launch {
+            sessionStore.setConsentNoticeAccepted(true)
         }
     }
 

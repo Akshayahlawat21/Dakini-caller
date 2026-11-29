@@ -40,6 +40,7 @@ sealed interface CallUiState {
         val onHold: Boolean = false,
         val durationSeconds: Long,
         val captureMode: String = "unsupported",
+        val direction: String = "outbound",
     ) : CallUiState
     data class Disconnected(val reason: String) : CallUiState
 }

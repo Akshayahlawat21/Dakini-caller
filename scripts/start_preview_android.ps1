@@ -63,6 +63,7 @@ foreach ($perm in @(
     "android.permission.READ_CONTACTS",
     "android.permission.CALL_PHONE",
     "android.permission.READ_PHONE_STATE",
+    "android.permission.RECORD_AUDIO",
     "android.permission.POST_NOTIFICATIONS"
 )) {
     cmd /c "`"$SdkRoot\platform-tools\adb.exe`" shell pm grant com.dakini.caller $perm 2>nul" | Out-Null

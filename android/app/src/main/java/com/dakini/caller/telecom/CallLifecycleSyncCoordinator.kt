@@ -45,16 +45,17 @@ class CallLifecycleSyncCoordinator @Inject constructor(
             callBus.callUiState.collect { uiState ->
                 if (uiState is CallUiState.Active && uiState.callId != lastStartedCallId) {
                     lastStartedCallId = uiState.callId
-                    recordingCaptureManager.startCaptureIfPermitted(uiState.callId)
+                    val captureMode = recordingCaptureManager.startCaptureIfPermitted(uiState.callId)
+                    callBus.updateCaptureMode(uiState.callId, captureMode)
                     val session = authRepository.sessionState.value as? AuthSessionState.Authenticated
                     if (session != null) {
                         runCatching {
                             apiService.reportCallStarted(
                                 CallStartedRequestDto(
                                     idempotencyKey = uiState.callId,
-                                    customerPhone = uiState.phoneNumber,
-                                    direction = "outbound",
-                                    simSlot = uiState.simSlot,
+                                    customerPhone = uiState.phoneNumber.ifBlank { "Unknown" }.take(32),
+                                    direction = uiState.direction,
+                                    simSlot = uiState.simSlot?.takeIf { it in 1..2 },
                                     startedAt = Instant.now().toString(),
                                     deviceId = session.device?.id,
                                 ),
@@ -75,24 +76,48 @@ class CallLifecycleSyncCoordinator @Inject constructor(
                     callId = event.callId,
                     durationSeconds = event.durationSeconds,
                 )
-                val recordingStatus = if (recording != null) "pending_upload" else "unsupported"
+                val lastMode = recordingCaptureManager.consumeLastModeForCall(event.callId)
+                val recordingStatus = if (recording != null) {
+                    "pending_upload"
+                } else {
+                    when (lastMode) {
+                        "disabled" -> "disabled"
+                        "failed" -> "failed"
+                        else -> "unsupported"
+                    }
+                }
+                val transcriptionStatus = if (recording != null) {
+                    if (recordingCaptureManager.isTranscriptionEnabled()) "pending" else "disabled"
+                } else {
+                    when (recordingStatus) {
+                        "disabled" -> "disabled"
+                        "failed" -> "failed"
+                        else -> "unsupported"
+                    }
+                }
+
+                val safePhone = event.customerPhone.ifBlank { "Unknown" }.take(32)
+                val safeSim = event.simSlot?.takeIf { it in 1..2 }
+                val safeCarrier = event.carrierName?.take(100)
+                val safeAccountId = event.phoneAccountId?.take(128)
+                val safeDuration = event.durationSeconds.coerceIn(0, 86400)
 
                 val now = System.currentTimeMillis()
                 val entity = CallLogEntity(
                     id = event.callId,
                     organisationId = orgId,
                     employeeId = empId,
-                    customerPhone = event.customerPhone,
+                    customerPhone = safePhone,
                     customerName = event.customerName,
                     direction = event.direction,
                     outcome = event.outcome,
-                    simSlot = event.simSlot,
-                    carrierName = event.carrierName,
+                    simSlot = safeSim,
+                    carrierName = safeCarrier,
                     startedAtEpochMs = event.startedAtEpochMs,
                     endedAtEpochMs = event.endedAtEpochMs,
-                    durationSeconds = event.durationSeconds,
+                    durationSeconds = safeDuration,
                     recordingStatus = recordingStatus,
-                    transcriptionStatus = "unsupported",
+                    transcriptionStatus = transcriptionStatus,
                     syncStatus = "PENDING",
                     createdAtEpochMs = now,
                     updatedAtEpochMs = now,
@@ -101,17 +126,17 @@ class CallLifecycleSyncCoordinator @Inject constructor(
 
                 val dto = CallSyncItemDto(
                     idempotencyKey = event.callId,
-                    customerPhone = event.customerPhone,
+                    customerPhone = safePhone,
                     direction = event.direction,
                     outcome = event.outcome,
-                    simSlot = event.simSlot,
-                    carrierName = event.carrierName,
-                    phoneAccountId = event.phoneAccountId,
+                    simSlot = safeSim,
+                    carrierName = safeCarrier,
+                    phoneAccountId = safeAccountId,
                     startedAt = Instant.ofEpochMilli(event.startedAtEpochMs).toString(),
                     endedAt = Instant.ofEpochMilli(event.endedAtEpochMs).toString(),
-                    durationSeconds = event.durationSeconds,
+                    durationSeconds = safeDuration,
                     recordingStatus = recordingStatus,
-                    transcriptionStatus = "unsupported",
+                    transcriptionStatus = transcriptionStatus,
                     campaignId = event.campaignId,
                     deviceId = session?.device?.id,
                 )

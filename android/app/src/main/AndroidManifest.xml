@@ -20,6 +20,7 @@
     <!-- Active Call Foreground Service & Optional Consented Uplink Audio -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
@@ -82,7 +83,7 @@
         <service
             android:name=".telecom.DakiniCallForegroundService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall" />
+            android:foregroundServiceType="phoneCall|microphone" />
 
         <provider
             android:name="androidx.startup.InitializationProvider"

@@ -10,6 +10,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.dakini.caller.core.common.AppDispatchers
 import com.dakini.caller.core.database.dao.CallLogDao
 import com.dakini.caller.core.database.dao.PendingSyncDao
 import com.dakini.caller.core.database.dao.RecordingMetadataDao
@@ -17,11 +18,13 @@ import com.dakini.caller.core.database.dao.TranscriptMetadataDao
 import com.dakini.caller.core.database.entity.PendingSyncEntity
 import com.dakini.caller.core.database.entity.TranscriptMetadataEntity
 import com.dakini.caller.core.datastore.SessionStore
+import com.dakini.caller.core.network.ApiErrorParser
 import com.dakini.caller.core.network.DakiniApiService
 import com.dakini.caller.core.network.dto.CallSyncItemDto
 import com.dakini.caller.core.network.dto.CallSyncRequestDto
 import com.dakini.caller.core.network.dto.RecordingCompleteRequestDto
 import com.dakini.caller.core.network.dto.RecordingInitRequestDto
+import com.dakini.caller.domain.models.SyncFlushResult
 import com.dakini.caller.domain.models.SyncStatus
 import com.dakini.caller.domain.repositories.AppConfigRepository
 import com.dakini.caller.domain.repositories.DeviceRepository
@@ -31,6 +34,9 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -38,10 +44,14 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
 fun interface SyncScheduler {
     fun enqueuePendingSync()
+    fun enqueueImmediateReplace() {
+        enqueuePendingSync()
+    }
 }
 
 @Singleton
@@ -50,6 +60,14 @@ class WorkManagerSyncScheduler @Inject constructor(
 ) : SyncScheduler {
 
     override fun enqueuePendingSync() {
+        enqueue(ExistingWorkPolicy.KEEP)
+    }
+
+    override fun enqueueImmediateReplace() {
+        enqueue(ExistingWorkPolicy.REPLACE)
+    }
+
+    private fun enqueue(policy: ExistingWorkPolicy) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -61,7 +79,7 @@ class WorkManagerSyncScheduler @Inject constructor(
 
         WorkManager.getInstance(context).enqueueUniqueWork(
             UNIQUE_SYNC_WORK,
-            ExistingWorkPolicy.KEEP,
+            policy,
             request,
         )
     }
@@ -75,7 +93,13 @@ class WorkManagerSyncScheduler @Inject constructor(
 class SyncQueueRepositoryImpl @Inject constructor(
     private val pendingSyncDao: PendingSyncDao,
     private val syncScheduler: SyncScheduler,
+    private val syncProcessorProvider: Provider<PendingSyncProcessor>?,
 ) : SyncQueueRepository {
+
+    constructor(
+        pendingSyncDao: PendingSyncDao,
+        syncScheduler: SyncScheduler,
+    ) : this(pendingSyncDao, syncScheduler, null)
 
     override fun observePendingCount(): Flow<Int> = pendingSyncDao.observePendingCount()
 
@@ -107,14 +131,17 @@ class SyncQueueRepositoryImpl @Inject constructor(
     }
 
     override suspend fun scheduleImmediateSync() {
-        syncScheduler.enqueuePendingSync()
+        syncScheduler.enqueueImmediateReplace()
+    }
+
+    override suspend fun flushPendingNow(): SyncFlushResult {
+        val processor = syncProcessorProvider?.get() ?: return SyncFlushResult(0, 0)
+        return processor.processPending(ignoreBackoff = true)
     }
 }
 
-@HiltWorker
-class DakiniSyncWorker @AssistedInject constructor(
-    @Assisted appContext: Context,
-    @Assisted params: WorkerParameters,
+@Singleton
+class PendingSyncProcessor @Inject constructor(
     private val pendingSyncDao: PendingSyncDao,
     private val callLogDao: CallLogDao,
     private val recordingMetadataDao: RecordingMetadataDao,
@@ -123,79 +150,106 @@ class DakiniSyncWorker @AssistedInject constructor(
     private val deviceRepository: DeviceRepository,
     private val appConfigRepository: AppConfigRepository,
     private val apiService: DakiniApiService,
+    private val dispatchers: AppDispatchers,
     private val json: Json,
-) : CoroutineWorker(appContext, params) {
+) {
+    private val mutex = Mutex()
 
-    override suspend fun doWork(): Result {
-        val token = sessionStore.getAccessToken()
-        if (token.isNullOrBlank()) {
-            return Result.success()
-        }
-
-        runCatching {
-            deviceRepository.sendHeartbeat()
-            appConfigRepository.refreshBootstrapConfig()
-        }
-
-        val now = System.currentTimeMillis()
-        val dueItems = pendingSyncDao.claimDueItems(nowMs = now)
-        var anyFailed = false
-
-        for (item in dueItems) {
-            val nextAttemptCount = item.attemptCount + 1
-            pendingSyncDao.updateAttempt(
-                id = item.id,
-                status = SyncStatus.IN_PROGRESS.name,
-                attemptCount = nextAttemptCount,
-                nextAttemptAt = now,
-                lastError = null,
-                updatedAt = now,
-            )
-
-            val outcome = runCatching {
-                when (item.entityType) {
-                    "device_heartbeat" -> deviceRepository.sendHeartbeat()
-                    "config_refresh" -> appConfigRepository.refreshBootstrapConfig()
-                    "call_log" -> syncCallLog(item.entityId, item.payloadJson)
-                    "recording_upload" -> syncRecordingUpload(item.entityId)
-                    "transcript_refresh" -> refreshTranscriptForCall(item.entityId)
-                    else -> throw UnsupportedOperationException("Unknown sync entity: ${item.entityType}")
-                }
+    suspend fun processPending(ignoreBackoff: Boolean): SyncFlushResult = withContext(dispatchers.io) {
+        mutex.withLock {
+            val token = sessionStore.getAccessToken()
+            if (token.isNullOrBlank()) {
+                return@withLock SyncFlushResult(0, 0)
             }
 
-            if (outcome.isSuccess) {
+            runCatching {
+                deviceRepository.sendHeartbeat()
+                appConfigRepository.refreshBootstrapConfig()
+            }
+
+            val now = System.currentTimeMillis()
+            val dueItems = if (ignoreBackoff) {
+                pendingSyncDao.claimAllPendingOrFailed()
+            } else {
+                pendingSyncDao.claimDueItems(nowMs = now)
+            }
+
+            var syncedCount = 0
+            var failedCount = 0
+            var lastError: String? = null
+
+            for (item in dueItems) {
+                val nextAttemptCount = item.attemptCount + 1
                 pendingSyncDao.updateAttempt(
                     id = item.id,
-                    status = SyncStatus.SYNCED.name,
+                    status = SyncStatus.IN_PROGRESS.name,
                     attemptCount = nextAttemptCount,
                     nextAttemptAt = now,
                     lastError = null,
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = now,
                 )
-            } else {
-                anyFailed = true
-                val err = outcome.exceptionOrNull()?.message ?: "Sync failed"
-                val delayMs = (30_000L shl (nextAttemptCount.coerceAtMost(5) - 1))
-                pendingSyncDao.updateAttempt(
-                    id = item.id,
-                    status = SyncStatus.FAILED.name,
-                    attemptCount = nextAttemptCount,
-                    nextAttemptAt = System.currentTimeMillis() + delayMs,
-                    lastError = err,
-                    updatedAt = System.currentTimeMillis(),
-                )
-            }
-        }
 
-        return if (anyFailed && runAttemptCount < 3) Result.retry() else Result.success()
+                val outcome = runCatching {
+                    when (item.entityType) {
+                        "device_heartbeat" -> deviceRepository.sendHeartbeat()
+                        "config_refresh" -> appConfigRepository.refreshBootstrapConfig()
+                        "call_log" -> syncCallLog(item.entityId, item.payloadJson)
+                        "recording_upload" -> syncRecordingUpload(item.entityId)
+                        "transcript_refresh" -> refreshTranscriptForCall(item.entityId)
+                        else -> throw UnsupportedOperationException("Unknown sync entity: ${item.entityType}")
+                    }
+                }
+
+                if (outcome.isSuccess) {
+                    syncedCount += 1
+                    pendingSyncDao.updateAttempt(
+                        id = item.id,
+                        status = SyncStatus.SYNCED.name,
+                        attemptCount = nextAttemptCount,
+                        nextAttemptAt = now,
+                        lastError = null,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    failedCount += 1
+                    val err = outcome.exceptionOrNull()?.let { ApiErrorParser.toUserMessage(it, json) }
+                        ?: "Sync failed"
+                    lastError = err
+                    val delayMs = (30_000L shl (nextAttemptCount.coerceAtMost(5) - 1))
+                    pendingSyncDao.updateAttempt(
+                        id = item.id,
+                        status = SyncStatus.FAILED.name,
+                        attemptCount = nextAttemptCount,
+                        nextAttemptAt = System.currentTimeMillis() + delayMs,
+                        lastError = err,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
+            }
+
+            SyncFlushResult(
+                syncedCount = syncedCount,
+                failedCount = failedCount,
+                lastError = lastError,
+            )
+        }
     }
 
     private suspend fun syncCallLog(localCallId: String, payloadJson: String) {
         val dto = json.decodeFromString<CallSyncItemDto>(payloadJson)
-        val deviceId = sessionStore.getRegisteredDeviceId()
-        val resp = apiService.syncCalls(CallSyncRequestDto(deviceId = deviceId, calls = listOf(dto)))
+        val deviceId = sessionStore.getRegisteredDeviceId() ?: dto.deviceId
+        val sanitizedDto = dto.copy(
+            deviceId = deviceId,
+            customerPhone = dto.customerPhone.ifBlank { "Unknown" }.take(32),
+            simSlot = dto.simSlot?.takeIf { it in 1..2 },
+            carrierName = dto.carrierName?.take(100),
+            phoneAccountId = dto.phoneAccountId?.take(128),
+            durationSeconds = dto.durationSeconds.coerceIn(0, 86400),
+        )
+        val resp = apiService.syncCalls(CallSyncRequestDto(deviceId = deviceId, calls = listOf(sanitizedDto)))
         val serverCall = resp.calls.firstOrNull()
-        val existing = callLogDao.observeAll().first().firstOrNull { it.id == localCallId }
+        val existing = callLogDao.getById(localCallId)
+            ?: callLogDao.observeAll().first().firstOrNull { it.id == localCallId }
         if (existing != null && serverCall != null) {
             callLogDao.upsert(
                 existing.copy(
@@ -210,7 +264,8 @@ class DakiniSyncWorker @AssistedInject constructor(
     }
 
     private suspend fun syncRecordingUpload(localCallId: String) {
-        val rec = recordingMetadataDao.observeAll().first().firstOrNull { it.callId == localCallId }
+        val rec = recordingMetadataDao.getByCallId(localCallId)
+            ?: recordingMetadataDao.observeAll().first().firstOrNull { it.callId == localCallId }
             ?: return
         if (rec.captureMode == "unsupported" || !rec.consentConfirmed) {
             return
@@ -221,8 +276,8 @@ class DakiniSyncWorker @AssistedInject constructor(
             error("Local recording file missing or empty")
         }
 
-        // Resolve server_call_id from Room (sync call_log first if needed)
-        val localCall = callLogDao.observeAll().first().firstOrNull { it.id == localCallId }
+        val localCall = callLogDao.getById(localCallId)
+            ?: callLogDao.observeAll().first().firstOrNull { it.id == localCallId }
         val serverCallId = localCall?.serverCallId
             ?: error("Waiting for call_log sync before uploading recording for call $localCallId")
 
@@ -249,13 +304,25 @@ class DakiniSyncWorker @AssistedInject constructor(
                 sha256Checksum = rec.sha256Checksum,
             ),
         )
+        val now = System.currentTimeMillis()
         recordingMetadataDao.upsert(
             rec.copy(
                 uploadStatus = completed.uploadStatus,
                 serverRecordingId = completed.id,
-                updatedAtEpochMs = System.currentTimeMillis(),
+                updatedAtEpochMs = now,
             ),
         )
+        val transcriptionEnabled = appConfigRepository.observeBootstrapConfig().first()?.transcriptionEnabled == true
+        callLogDao.upsert(
+            localCall.copy(
+                recordingStatus = completed.uploadStatus,
+                transcriptionStatus = if (transcriptionEnabled) "pending" else "disabled",
+                updatedAtEpochMs = now,
+            ),
+        )
+        if (transcriptionEnabled) {
+            runCatching { refreshTranscriptForCall(serverCallId) }
+        }
     }
 
     private suspend fun refreshTranscriptForCall(serverCallId: String) {
@@ -276,5 +343,18 @@ class DakiniSyncWorker @AssistedInject constructor(
                 updatedAtEpochMs = now,
             ),
         )
+    }
+}
+
+@HiltWorker
+class DakiniSyncWorker @AssistedInject constructor(
+    @Assisted appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val pendingSyncProcessor: PendingSyncProcessor,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val result = pendingSyncProcessor.processPending(ignoreBackoff = false)
+        return if (result.failedCount > 0 && runAttemptCount < 3) Result.retry() else Result.success()
     }
 }

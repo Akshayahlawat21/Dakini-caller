@@ -1,5 +1,7 @@
 package com.dakini.caller.features.profile
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +46,7 @@ import com.dakini.caller.domain.repositories.AuthRepository
 import com.dakini.caller.domain.repositories.DeviceRepository
 import com.dakini.caller.domain.repositories.SyncQueueRepository
 import com.dakini.caller.telecom.RecordingCapabilityChecker
+import com.dakini.caller.telecom.RecordingCapabilityReport
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,7 +64,7 @@ class ProfileSettingsViewModel @Inject constructor(
     private val syncQueueRepository: SyncQueueRepository,
     private val sessionStore: SessionStore,
     private val permissionChecker: PermissionChecker,
-    recordingCapabilityChecker: RecordingCapabilityChecker,
+    private val recordingCapabilityChecker: RecordingCapabilityChecker,
 ) : ViewModel() {
 
     val sessionState: StateFlow<AuthSessionState> = authRepository.sessionState
@@ -72,7 +75,8 @@ class ProfileSettingsViewModel @Inject constructor(
     val consentAccepted: StateFlow<Boolean> = sessionStore.observeConsentNoticeAccepted()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    val capabilityReport = recordingCapabilityChecker.inspectCapability()
+    private val _capabilityReport = MutableStateFlow(recordingCapabilityChecker.inspectCapability())
+    val capabilityReport: StateFlow<RecordingCapabilityReport> = _capabilityReport.asStateFlow()
 
     private val _permissions = MutableStateFlow(permissionChecker.currentSnapshot())
     val permissions: StateFlow<AppPermissionSnapshot> = _permissions.asStateFlow()
@@ -80,15 +84,27 @@ class ProfileSettingsViewModel @Inject constructor(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    fun requiredMicPermission(): String = permissionChecker.requiredPermissionForRecording()
+
+    fun onMicPermissionChanged() {
+        _permissions.value = permissionChecker.currentSnapshot()
+        _capabilityReport.value = recordingCapabilityChecker.inspectCapability()
+        viewModelScope.launch {
+            runCatching { deviceRepository.registerCurrentDevice() }
+        }
+    }
+
     fun refreshDeviceAndConfig() {
         _permissions.value = permissionChecker.currentSnapshot()
+        _capabilityReport.value = recordingCapabilityChecker.inspectCapability()
         viewModelScope.launch {
             val result = runCatching {
+                deviceRepository.registerCurrentDevice()
                 deviceRepository.sendHeartbeat()
                 appConfigRepository.refreshBootstrapConfig()
             }
             _statusMessage.value = if (result.isSuccess) {
-                "Device heartbeat & configuration refreshed from backend."
+                "Device capability & configuration refreshed from backend."
             } else {
                 result.exceptionOrNull()?.message ?: "Refresh failed."
             }
@@ -116,8 +132,15 @@ fun ProfileSettingsScreen(
     val device by viewModel.localDevice.collectAsStateWithLifecycle()
     val pendingCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val capabilityReport by viewModel.capabilityReport.collectAsStateWithLifecycle()
     val consentAccepted by viewModel.consentAccepted.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        viewModel.onMicPermissionChanged()
+    }
 
     val authed = session as? AuthSessionState.Authenticated ?: return
 
@@ -165,7 +188,7 @@ fun ProfileSettingsScreen(
             Spacer(modifier = Modifier.height(8.dp))
             KeyValueRow("Device ID", device?.id?.take(12)?.plus("…") ?: "—")
             KeyValueRow("OS / App", device?.let { "Android ${it.osVersion} / v${it.appVersion}" } ?: "—")
-            KeyValueRow("Recording Check", viewModel.capabilityReport.state.name)
+            KeyValueRow("Recording Check", capabilityReport.state.name)
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
                 onClick = viewModel::refreshDeviceAndConfig,
@@ -187,6 +210,10 @@ fun ProfileSettingsScreen(
                 "Campaigns Enabled",
                 if (authed.bootstrapConfig?.campaignsEnabled == true) "Yes" else "No",
             )
+            KeyValueRow(
+                "Org Recording Policy",
+                if (authed.bootstrapConfig?.recordingEnabled == true) "Enabled" else "Disabled (Admin)",
+            )
         }
 
         DakiniSectionCard(
@@ -196,7 +223,17 @@ fun ProfileSettingsScreen(
             KeyValueRow("Contacts (READ_CONTACTS)", if (permissions.contactsGranted) "Granted" else "Not Granted")
             KeyValueRow("Calling (CALL_PHONE)", if (permissions.callPhoneGranted) "Granted" else "Not Granted")
             KeyValueRow("Phone State (SIM)", if (permissions.phoneStateGranted) "Granted" else "Not Granted")
+            KeyValueRow("Microphone (RECORD_AUDIO)", if (permissions.recordAudioGranted) "Granted" else "Not Granted")
             KeyValueRow("Default Dialer Role", if (permissions.isDefaultDialerRoleHeld) "Held" else "Not Requested (Phase 4)")
+            if (!permissions.recordAudioGranted) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { micPermLauncher.launch(viewModel.requiredMicPermission()) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Allow Microphone Permission")
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(

@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dakini.caller.core.designsystem.DakiniCallerTheme
 import com.dakini.caller.core.designsystem.DakiniStatusPill
 import com.dakini.caller.core.designsystem.Teal600
+import com.dakini.caller.domain.models.RecordingCapabilityState
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
 import javax.inject.Inject
@@ -61,10 +62,10 @@ class OngoingCallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val capability = capabilityChecker.inspectCapability()
         setContent {
             DakiniCallerTheme {
                 val state by callBus.callUiState.collectAsStateWithLifecycle()
+                val capability = remember(state) { capabilityChecker.inspectCapability() }
                 LaunchedEffect(state) {
                     if (state is CallUiState.Idle) {
                         finish()
@@ -74,9 +75,24 @@ class OngoingCallActivity : ComponentActivity() {
                         finish()
                     }
                 }
+                val recordingStatusLabel = when (val s = state) {
+                    is CallUiState.Active -> when (s.captureMode) {
+                        "system_two_way" -> "Recording: Two-Way System"
+                        "uplink_only" -> "Recording: Employee Mic Only"
+                        "disabled" -> "Recording: Disabled by Org Policy"
+                        "consent_required" -> "Recording: Consent Required"
+                        "failed" -> "Recording: Mic Capture Failed"
+                        else -> "Recording: ${capability.state.wireValue}"
+                    }
+                    else -> when (capability.state) {
+                        RecordingCapabilityState.SYSTEM_TWO_WAY_SUPPORTED -> "Recording: Two-Way Ready"
+                        RecordingCapabilityState.UPLINK_ONLY_SUPPORTED -> "Recording: Employee Mic Ready"
+                        RecordingCapabilityState.UNSUPPORTED -> "Recording: Mic Permission Needed"
+                    }
+                }
                 OngoingCallScreenContent(
                     callState = state,
-                    recordingStatusLabel = "Recording: ${capability.state.wireValue}",
+                    recordingStatusLabel = recordingStatusLabel,
                     onAnswer = callBus::answerIncomingCall,
                     onRejectOrEnd = callBus::rejectOrDisconnectCall,
                     onToggleMute = callBus::toggleMute,

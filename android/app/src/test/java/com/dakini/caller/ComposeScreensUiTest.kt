@@ -99,6 +99,41 @@ class ComposeScreensUiTest {
     }
 
     @Test
+    fun `dialer screen displays mic permission and recording consent prompts when org policy is enabled`() {
+        var requestedMic = false
+        composeRule.setContent {
+            DakiniCallerTheme {
+                DialerScreenContent(
+                    uiState = DialerUiState(
+                        phoneNumber = "",
+                        hasCallingPermissions = true,
+                        isDefaultDialer = true,
+                        recordingPolicyEnabled = true,
+                        recordAudioGranted = false,
+                        recordingConsentAccepted = false,
+                    ),
+                    sims = emptyList(),
+                    selectedSim = 1,
+                    callState = CallUiState.Idle,
+                    matchingContacts = emptyList(),
+                    onDigitClick = {},
+                    onBackspace = {},
+                    onClear = {},
+                    onSelectSim = {},
+                    onSelectContact = {},
+                    onRequestPermissions = {},
+                    onRequestMicPermission = { requestedMic = true },
+                    onCallClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Microphone Permission Needed for Recording").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Allow Microphone Recording").performScrollTo().performClick()
+        assertEquals(true, requestedMic)
+    }
+
+    @Test
     fun `ongoing call screen renders incoming answer and reject actions`() {
         var answered = false
         var rejected = false

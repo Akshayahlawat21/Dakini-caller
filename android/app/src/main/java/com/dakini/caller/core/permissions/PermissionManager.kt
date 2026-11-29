@@ -16,12 +16,14 @@ data class AppPermissionSnapshot(
     val phoneStateGranted: Boolean,
     val notificationsGranted: Boolean,
     val isDefaultDialerRoleHeld: Boolean,
+    val recordAudioGranted: Boolean = false,
 )
 
 interface PermissionChecker {
     fun currentSnapshot(): AppPermissionSnapshot
     fun requiredPermissionsForDialing(): List<String>
     fun requiredPermissionForContacts(): String
+    fun requiredPermissionForRecording(): String = Manifest.permission.RECORD_AUDIO
 }
 
 @Singleton
@@ -54,6 +56,7 @@ class AndroidPermissionChecker @Inject constructor(
             phoneStateGranted = isGranted(Manifest.permission.READ_PHONE_STATE),
             notificationsGranted = notificationsOk,
             isDefaultDialerRoleHeld = roleHeld,
+            recordAudioGranted = isGranted(Manifest.permission.RECORD_AUDIO),
         )
     }
 
@@ -63,4 +66,6 @@ class AndroidPermissionChecker @Inject constructor(
     )
 
     override fun requiredPermissionForContacts(): String = Manifest.permission.READ_CONTACTS
+
+    override fun requiredPermissionForRecording(): String = Manifest.permission.RECORD_AUDIO
 }

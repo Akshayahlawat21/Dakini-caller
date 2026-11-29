@@ -70,6 +70,12 @@ enum class SyncStatus {
     FAILED,
 }
 
+data class SyncFlushResult(
+    val syncedCount: Int,
+    val failedCount: Int,
+    val lastError: String? = null,
+)
+
 enum class CallDirection {
     INCOMING,
     OUTGOING,

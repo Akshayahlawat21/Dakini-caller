@@ -1,5 +1,6 @@
 package com.dakini.caller.telecom
 
+import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -16,7 +17,9 @@ interface RecordingCapabilityChecker {
 /**
  * Honest runtime recording capability detector.
  * Never attempts Accessibility workarounds or privileged permission spoofing.
- * Ordinary third-party apps on Android 10+ cannot hold CAPTURE_AUDIO_OUTPUT.
+ * Ordinary third-party apps on Android 10+ cannot hold CAPTURE_AUDIO_OUTPUT,
+ * so they can lawfully perform uplink-only employee microphone capture when
+ * RECORD_AUDIO is granted and permitted by org policy & consent.
  */
 @Singleton
 class AndroidRecordingCapabilityChecker @Inject constructor(
@@ -29,19 +32,24 @@ class AndroidRecordingCapabilityChecker @Inject constructor(
             "android.permission.CAPTURE_AUDIO_OUTPUT",
         ) == PackageManager.PERMISSION_GRANTED
 
-        val state = if (hasPrivilegedCapture) {
-            RecordingCapabilityState.SYSTEM_TWO_WAY_SUPPORTED
-        } else {
-            RecordingCapabilityState.UNSUPPORTED
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val state = when {
+            hasPrivilegedCapture -> RecordingCapabilityState.SYSTEM_TWO_WAY_SUPPORTED
+            hasMicPermission -> RecordingCapabilityState.UPLINK_ONLY_SUPPORTED
+            else -> RecordingCapabilityState.UNSUPPORTED
         }
 
         val explanation = when (state) {
             RecordingCapabilityState.SYSTEM_TWO_WAY_SUPPORTED ->
-                "Privileged system audio capture permission detected. Two-way capture will be verified in Phase 6."
+                "Privileged system audio capture permission detected. Two-way PSTN capture via VOICE_CALL is supported when org policy and consent are enabled."
             RecordingCapabilityState.UPLINK_ONLY_SUPPORTED ->
-                "Only local employee microphone capture may be available; remote caller audio is restricted by Android."
+                "Employee Mic Only (Remote Caller Audio Restricted by Android ${Build.VERSION.RELEASE}). Standard apps cannot hold CAPTURE_AUDIO_OUTPUT for two-way PSTN audio; local microphone capture runs when org policy and consent are enabled."
             RecordingCapabilityState.UNSUPPORTED ->
-                "Two-way cellular call recording is restricted on Android ${Build.VERSION.RELEASE} for standard apps (CAPTURE_AUDIO_OUTPUT is reserved for system/OEM packages). Dakini Caller never simulates or fakes call recording."
+                "Two-way cellular call recording is restricted on Android ${Build.VERSION.RELEASE} for standard apps (CAPTURE_AUDIO_OUTPUT is reserved for system/OEM packages). Grant Microphone (RECORD_AUDIO) permission to enable lawful Employee Mic Only (uplink) recording."
         }
 
         return RecordingCapabilityReport(

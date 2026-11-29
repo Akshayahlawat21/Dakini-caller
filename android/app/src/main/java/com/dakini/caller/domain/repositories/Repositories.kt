@@ -6,6 +6,7 @@ import com.dakini.caller.core.database.entity.PendingSyncEntity
 import com.dakini.caller.domain.models.AuthSessionState
 import com.dakini.caller.domain.models.BootstrapConfig
 import com.dakini.caller.domain.models.RegisteredDevice
+import com.dakini.caller.domain.models.SyncFlushResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -52,4 +53,5 @@ interface SyncQueueRepository {
         payloadJson: String,
     ): PendingSyncEntity
     suspend fun scheduleImmediateSync()
+    suspend fun flushPendingNow(): SyncFlushResult = SyncFlushResult(0, 0)
 }

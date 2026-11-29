@@ -97,4 +97,24 @@ class DatabaseAndSyncQueueTest {
         )
         assertEquals(0, syncRepo.observePendingCount().first())
     }
+
+    @Test
+    fun `claimAllPendingOrFailed returns backed off failed items for manual sync`() = runTest {
+        val fakeScheduler = SyncScheduler { }
+        val syncRepo = SyncQueueRepositoryImpl(db.pendingSyncDao(), fakeScheduler)
+        val item = syncRepo.enqueue("call_log", "call-99", "{}")
+
+        val futureRetry = System.currentTimeMillis() + 60_000L
+        db.pendingSyncDao().updateAttempt(
+            id = item.id,
+            status = SyncStatus.FAILED.name,
+            attemptCount = 1,
+            nextAttemptAt = futureRetry,
+            lastError = "Offline",
+            updatedAt = System.currentTimeMillis(),
+        )
+
+        assertEquals(0, db.pendingSyncDao().claimDueItems(System.currentTimeMillis()).size)
+        assertEquals(1, db.pendingSyncDao().claimAllPendingOrFailed().size)
+    }
 }

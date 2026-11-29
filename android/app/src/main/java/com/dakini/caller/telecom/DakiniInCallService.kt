@@ -48,16 +48,20 @@ class DakiniInCallService : InCallService() {
         super.onCallAdded(call)
         callBus.onCallAttached(call)
 
+        val number = call.details?.handle?.schemeSpecificPart ?: "Active call"
+        val direction = if (call.state == Call.STATE_RINGING) "Incoming" else "Outgoing"
+
         val callback = object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) {
+                if (state == Call.STATE_ACTIVE) {
+                    DakiniCallForegroundService.start(this@DakiniInCallService, number, direction)
+                }
                 callBus.onCallStateChanged(call, state)
             }
         }
         activeCallbacks[call] = callback
         call.registerCallback(callback)
 
-        val number = call.details?.handle?.schemeSpecificPart ?: "Active call"
-        val direction = if (call.state == Call.STATE_RINGING) "Incoming" else "Outgoing"
         DakiniCallForegroundService.start(this, number, direction)
 
         val uiIntent = Intent(this, OngoingCallActivity::class.java).apply {

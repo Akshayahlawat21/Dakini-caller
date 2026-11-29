@@ -1,6 +1,7 @@
 package com.dakini.caller.data.recordings
 
 import com.dakini.caller.BuildConfig
+import com.dakini.caller.core.database.dao.CallLogDao
 import com.dakini.caller.core.database.dao.RecordingMetadataDao
 import com.dakini.caller.core.database.dao.TranscriptMetadataDao
 import com.dakini.caller.core.database.entity.RecordingMetadataEntity
@@ -13,6 +14,7 @@ import javax.inject.Singleton
 @Singleton
 class RecordingsMetadataRepository @Inject constructor(
     private val recordingMetadataDao: RecordingMetadataDao,
+    private val callLogDao: CallLogDao,
     private val apiService: DakiniApiService,
 ) {
     fun observeAll(): Flow<List<RecordingMetadataEntity>> = recordingMetadataDao.observeAll()
@@ -21,10 +23,16 @@ class RecordingsMetadataRepository @Inject constructor(
         val remote = apiService.listRecordings(limit = 100)
         val now = System.currentTimeMillis()
         remote.forEach { r ->
+            val localCall = callLogDao.getByServerCallId(r.callId)
+            val existing = recordingMetadataDao.getByServerRecordingId(r.id)
+                ?: localCall?.let { recordingMetadataDao.getByCallId(it.id) }
+                ?: recordingMetadataDao.getByCallId(r.callId)
+
             recordingMetadataDao.upsert(
                 RecordingMetadataEntity(
-                    id = r.id,
-                    callId = r.callId,
+                    id = existing?.id ?: r.id,
+                    callId = existing?.callId ?: (localCall?.id ?: r.callId),
+                    localFilePath = existing?.localFilePath,
                     mimeType = r.mimeType,
                     fileSizeBytes = r.fileSizeBytes,
                     durationSeconds = r.durationSeconds,
@@ -33,7 +41,8 @@ class RecordingsMetadataRepository @Inject constructor(
                     consentConfirmed = r.consentConfirmed,
                     uploadStatus = r.uploadStatus,
                     serverRecordingId = r.id,
-                    createdAtEpochMs = now,
+                    lastError = null,
+                    createdAtEpochMs = existing?.createdAtEpochMs ?: now,
                     updatedAtEpochMs = now,
                 ),
             )
