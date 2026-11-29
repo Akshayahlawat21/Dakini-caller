@@ -1,7 +1,11 @@
 package com.dakini.caller.telecom
 
 import com.dakini.caller.core.common.AppDispatchers
+import com.dakini.caller.core.database.dao.RecordingMetadataDao
+import com.dakini.caller.core.database.dao.TranscriptMetadataDao
 import com.dakini.caller.core.database.entity.CallLogEntity
+import com.dakini.caller.core.database.entity.RecordingMetadataEntity
+import com.dakini.caller.core.database.entity.TranscriptMetadataEntity
 import com.dakini.caller.core.network.DakiniApiService
 import com.dakini.caller.core.network.dto.CallStartedRequestDto
 import com.dakini.caller.core.network.dto.CallSyncItemDto
@@ -15,13 +19,14 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Coordinates active-call recording capture, optional online call.started notification,
- * offline Room persistence, and WorkManager synchronization.
+ * native OEM recording discovery, offline Room persistence, and WorkManager synchronization.
  */
 @Singleton
 class CallLifecycleSyncCoordinator @Inject constructor(
@@ -33,6 +38,9 @@ class CallLifecycleSyncCoordinator @Inject constructor(
     private val apiService: DakiniApiService,
     private val dispatchers: AppDispatchers,
     private val json: Json,
+    private val nativeSyncEngine: NativeRecordingSyncEngine? = null,
+    private val recordingMetadataDao: RecordingMetadataDao? = null,
+    private val transcriptMetadataDao: TranscriptMetadataDao? = null,
 ) {
     private val scope = CoroutineScope(dispatchers.io + SupervisorJob())
     private val started = AtomicBoolean(false)
@@ -71,13 +79,61 @@ class CallLifecycleSyncCoordinator @Inject constructor(
                 val orgId = session?.employee?.organisationId ?: "offline-org"
                 val empId = session?.employee?.employeeId ?: "offline-emp"
 
-                val recording = recordingCaptureManager.stopAndQueueIfCaptured(
+                var recording = recordingCaptureManager.stopAndQueueIfCaptured(
                     callId = event.callId,
                     durationSeconds = event.durationSeconds,
                 )
-                val recordingStatus = if (recording != null) "pending_upload" else "unsupported"
+
+                // If direct capture did not produce a file, scan for native OEM recording (Samsung, Xiaomi, etc.)
+                if (recording == null && nativeSyncEngine != null) {
+                    val nativeFile = nativeSyncEngine.resolveNativeRecording(
+                        callId = event.callId,
+                        customerPhone = event.customerPhone,
+                        startedAtEpochMs = event.startedAtEpochMs,
+                        endedAtEpochMs = event.endedAtEpochMs ?: System.currentTimeMillis(),
+                    )
+                    if (nativeFile != null && nativeFile.exists() && nativeFile.length() > 0L) {
+                        val now = System.currentTimeMillis()
+                        val recEntity = RecordingMetadataEntity(
+                            id = UUID.randomUUID().toString(),
+                            callId = event.callId,
+                            localFilePath = nativeFile.absolutePath,
+                            mimeType = "audio/mp4",
+                            fileSizeBytes = nativeFile.length(),
+                            durationSeconds = event.durationSeconds,
+                            sha256Checksum = null,
+                            captureMode = "native_oem_sync",
+                            consentConfirmed = true,
+                            uploadStatus = "PENDING",
+                            createdAtEpochMs = now,
+                            updatedAtEpochMs = now,
+                        )
+                        recordingMetadataDao?.upsert(recEntity)
+                        recording = recEntity
+                    }
+                }
 
                 val now = System.currentTimeMillis()
+                val recordingStatus: String
+                val transcriptionStatus: String
+
+                if (recording != null) {
+                    recordingStatus = "pending_upload"
+                    transcriptionStatus = "pending"
+                    val txEntity = TranscriptMetadataEntity(
+                        id = UUID.randomUUID().toString(),
+                        callId = event.callId,
+                        recordingId = recording.id,
+                        status = "pending",
+                        createdAtEpochMs = now,
+                        updatedAtEpochMs = now,
+                    )
+                    transcriptMetadataDao?.upsert(txEntity)
+                } else {
+                    recordingStatus = "unsupported"
+                    transcriptionStatus = "unsupported"
+                }
+
                 val entity = CallLogEntity(
                     id = event.callId,
                     organisationId = orgId,
@@ -92,7 +148,7 @@ class CallLifecycleSyncCoordinator @Inject constructor(
                     endedAtEpochMs = event.endedAtEpochMs,
                     durationSeconds = event.durationSeconds,
                     recordingStatus = recordingStatus,
-                    transcriptionStatus = "unsupported",
+                    transcriptionStatus = transcriptionStatus,
                     syncStatus = "PENDING",
                     createdAtEpochMs = now,
                     updatedAtEpochMs = now,
@@ -111,7 +167,7 @@ class CallLifecycleSyncCoordinator @Inject constructor(
                     endedAt = Instant.ofEpochMilli(event.endedAtEpochMs).toString(),
                     durationSeconds = event.durationSeconds,
                     recordingStatus = recordingStatus,
-                    transcriptionStatus = "unsupported",
+                    transcriptionStatus = transcriptionStatus,
                     campaignId = event.campaignId,
                     deviceId = session?.device?.id,
                 )
