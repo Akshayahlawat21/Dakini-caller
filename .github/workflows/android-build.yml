@@ -23,10 +23,10 @@ jobs:
 
     steps:
       - name: 1. Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: 2. Configure JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -53,7 +53,7 @@ jobs:
           sha256sum "$APK_PATH"
 
       - name: 6. Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: dakini-caller-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
