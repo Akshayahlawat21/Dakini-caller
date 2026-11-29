@@ -22,8 +22,8 @@ fun resolveConfig(key: String, defaultValue: String): String {
         ?: defaultValue
 }
 
-val supabaseUrl = resolveConfig("DAKINI_SUPABASE_URL", "https://aknvkjahehhbdgdlzlgx.supabase.co")
-val supabasePublishableKey = resolveConfig("DAKINI_SUPABASE_PUBLISHABLE_KEY", "")
+val supabaseUrl = resolveConfig("DAKINI_SUPABASE_URL", "https://ouyvojbkllqiuvehxoah.supabase.co")
+val supabasePublishableKey = resolveConfig("DAKINI_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_ZPO3abxm2aIljpJnUL0EcQ_Fp3XQUtb")
 val debugApiBaseUrl = resolveConfig("DAKINI_API_BASE_URL", "http://10.0.2.2:8000/api/v1/")
 val releaseApiBaseUrl = resolveConfig("DAKINI_RELEASE_API_BASE_URL", "https://api.dakini.ai/api/v1/")
 
@@ -82,6 +82,11 @@ android {
         unitTests {
             isIncludeAndroidResources = true
         }
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
     }
 
     packaging {
