@@ -143,26 +143,26 @@ object CoreProvidersModule {
 @InstallIn(SingletonComponent::class)
 abstract class AppBindingsModule {
 
-    @Binds abstract fun bindCryptoManager(impl: AndroidKeystoreCryptoManager): CryptoManager
-    @Binds abstract fun bindSessionStore(impl: DataStoreSessionStore): SessionStore
-    @Binds abstract fun bindNetworkMonitor(impl: AndroidNetworkMonitor): NetworkMonitor
-    @Binds abstract fun bindDeviceMetadataProvider(impl: AndroidDeviceMetadataProvider): DeviceMetadataProvider
-    @Binds abstract fun bindPermissionChecker(impl: AndroidPermissionChecker): PermissionChecker
-    @Binds abstract fun bindSupabaseGateway(impl: RealSupabaseAuthGateway): SupabaseAuthGateway
+    @Binds @Singleton abstract fun bindCryptoManager(impl: AndroidKeystoreCryptoManager): CryptoManager
+    @Binds @Singleton abstract fun bindSessionStore(impl: DataStoreSessionStore): SessionStore
+    @Binds @Singleton abstract fun bindNetworkMonitor(impl: AndroidNetworkMonitor): NetworkMonitor
+    @Binds @Singleton abstract fun bindDeviceMetadataProvider(impl: AndroidDeviceMetadataProvider): DeviceMetadataProvider
+    @Binds @Singleton abstract fun bindPermissionChecker(impl: AndroidPermissionChecker): PermissionChecker
+    @Binds @Singleton abstract fun bindSupabaseGateway(impl: RealSupabaseAuthGateway): SupabaseAuthGateway
 
-    @Binds abstract fun bindAuthRepository(impl: AuthRepositoryImpl): AuthRepository
-    @Binds abstract fun bindDeviceRepository(impl: DeviceRepositoryImpl): DeviceRepository
-    @Binds abstract fun bindAppConfigRepository(impl: AppConfigRepositoryImpl): AppConfigRepository
-    @Binds abstract fun bindCallHistoryRepository(impl: CallHistoryRepositoryImpl): CallHistoryRepository
-    @Binds abstract fun bindContactsRepository(impl: ContactsRepositoryImpl): ContactsRepository
-    @Binds abstract fun bindSyncQueueRepository(impl: SyncQueueRepositoryImpl): SyncQueueRepository
-    @Binds abstract fun bindSyncScheduler(impl: WorkManagerSyncScheduler): SyncScheduler
+    @Binds @Singleton abstract fun bindAuthRepository(impl: AuthRepositoryImpl): AuthRepository
+    @Binds @Singleton abstract fun bindDeviceRepository(impl: DeviceRepositoryImpl): DeviceRepository
+    @Binds @Singleton abstract fun bindAppConfigRepository(impl: AppConfigRepositoryImpl): AppConfigRepository
+    @Binds @Singleton abstract fun bindCallHistoryRepository(impl: CallHistoryRepositoryImpl): CallHistoryRepository
+    @Binds @Singleton abstract fun bindContactsRepository(impl: ContactsRepositoryImpl): ContactsRepository
+    @Binds @Singleton abstract fun bindSyncQueueRepository(impl: SyncQueueRepositoryImpl): SyncQueueRepository
+    @Binds @Singleton abstract fun bindSyncScheduler(impl: WorkManagerSyncScheduler): SyncScheduler
 
-    @Binds abstract fun bindPhoneAccountRepo(impl: AndroidPhoneAccountRepository): PhoneAccountRepository
-    @Binds abstract fun bindSimSelectionManager(impl: DefaultSimSelectionManager): SimSelectionManager
-    @Binds abstract fun bindCallPermissionManager(impl: AndroidCallPermissionManager): CallPermissionManager
-    @Binds abstract fun bindRecordingCapability(impl: AndroidRecordingCapabilityChecker): RecordingCapabilityChecker
-    @Binds abstract fun bindTelecomController(impl: NativeTelecomController): TelecomController
-    @Binds abstract fun bindCallStateObserver(impl: NativeTelecomController): CallStateObserver
-    @Binds abstract fun bindCallManager(impl: DefaultCallManager): CallManager
+    @Binds @Singleton abstract fun bindPhoneAccountRepo(impl: AndroidPhoneAccountRepository): PhoneAccountRepository
+    @Binds @Singleton abstract fun bindSimSelectionManager(impl: DefaultSimSelectionManager): SimSelectionManager
+    @Binds @Singleton abstract fun bindCallPermissionManager(impl: AndroidCallPermissionManager): CallPermissionManager
+    @Binds @Singleton abstract fun bindRecordingCapability(impl: AndroidRecordingCapabilityChecker): RecordingCapabilityChecker
+    @Binds @Singleton abstract fun bindTelecomController(impl: NativeTelecomController): TelecomController
+    @Binds @Singleton abstract fun bindCallStateObserver(impl: NativeTelecomController): CallStateObserver
+    @Binds @Singleton abstract fun bindCallManager(impl: DefaultCallManager): CallManager
 }
