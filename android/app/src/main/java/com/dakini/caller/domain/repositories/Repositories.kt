@@ -17,6 +17,8 @@ interface AuthRepository {
 
     suspend fun restoreSession()
     suspend fun signInWithEmailPassword(email: String, password: String): AuthSessionState
+    suspend fun signUpWithEmailPassword(email: String, password: String): AuthSessionState =
+        signInWithEmailPassword(email, password)
     suspend fun signInWithDevBearerToken(bearerToken: String): AuthSessionState
     suspend fun signOut()
 }

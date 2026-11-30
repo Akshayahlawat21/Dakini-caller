@@ -58,6 +58,7 @@ fun LoginScreen(
         onEmailChange = viewModel::onEmailChanged,
         onPasswordChange = viewModel::onPasswordChanged,
         onDevTokenChange = viewModel::onDevTokenChanged,
+        onToggleAuthMode = viewModel::toggleAuthMode,
         onSubmitEmail = viewModel::submitEmailLogin,
         onSubmitDevToken = viewModel::submitDevBearerToken,
     )
@@ -72,6 +73,7 @@ fun LoginScreenContent(
     onEmailChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onDevTokenChange: (String) -> Unit,
+    onToggleAuthMode: () -> Unit = {},
     onSubmitEmail: () -> Unit,
     onSubmitDevToken: () -> Unit,
 ) {
@@ -162,8 +164,8 @@ fun LoginScreenContent(
             }
 
             DakiniSectionCard(
-                title = "Employee Sign In",
-                subtitle = "Verified via Supabase Auth and Dakini Backend",
+                title = if (uiState.isSignUpMode) "Create Account" else "Employee Sign In",
+                subtitle = if (uiState.isSignUpMode) "Register directly with your company email" else "Verified via Supabase Auth",
             ) {
                 OutlinedTextField(
                     value = uiState.email,
@@ -208,7 +210,21 @@ fun LoginScreenContent(
                 ) {
                     Icon(Icons.Outlined.Lock, contentDescription = null)
                     Spacer(modifier = Modifier.padding(4.dp))
-                    Text(if (uiState.isSubmitting) "Verifying..." else "Sign In")
+                    Text(
+                        if (uiState.isSubmitting) "Verifying..."
+                        else if (uiState.isSignUpMode) "Create Account & Sign In"
+                        else "Sign In",
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = onToggleAuthMode,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (uiState.isSignUpMode) "Already have an account? Sign In"
+                        else "New user? Create Account",
+                    )
                 }
             }
 

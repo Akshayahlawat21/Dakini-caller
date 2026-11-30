@@ -52,10 +52,22 @@ object ApiErrorParser {
                 message = "Unable to connect to Dakini Backend. Changes remain queued locally.",
             )
         }
+        val rawMsg = throwable.message ?: "Unexpected network failure."
+        val friendlyMsg = when {
+            rawMsg.contains("invalid_credentials", ignoreCase = true) ->
+                "Invalid login credentials. Please check your email and password, and ensure 'Auto-confirm User' was enabled in Supabase."
+            rawMsg.contains("email_not_confirmed", ignoreCase = true) ->
+                "Email not confirmed. Please confirm your email in Supabase Auth or recreate the user with 'Auto-confirm User' turned ON."
+            rawMsg.contains("user_already_exists", ignoreCase = true) ->
+                "A user with this email already exists. Please sign in instead."
+            rawMsg.contains("signup_disabled", ignoreCase = true) ->
+                "Signups are disabled for this project in Supabase."
+            else -> rawMsg
+        }
         return DakiniApiException(
             httpStatus = 0,
             code = "UNEXPECTED_ERROR",
-            message = throwable.message ?: "Unexpected network failure.",
+            message = friendlyMsg,
         )
     }
 }

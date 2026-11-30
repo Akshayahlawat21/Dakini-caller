@@ -25,6 +25,9 @@ data class AuthTokenPair(
 interface SupabaseAuthGateway {
     val isConfigured: Boolean
     suspend fun signInWithEmail(email: String, password: String): AuthTokenPair
+    suspend fun signUpWithEmail(email: String, password: String): AuthTokenPair {
+        return signInWithEmail(email, password)
+    }
     fun getCurrentUser(): SupabaseUserInfo? = null
     suspend fun signOut()
 }
@@ -82,6 +85,27 @@ class RealSupabaseAuthGateway @Inject constructor() : SupabaseAuthGateway {
         val access = session?.accessToken
             ?: supabase.auth.currentAccessTokenOrNull()
             ?: throw IllegalStateException("Supabase did not return an access token.")
+        val userInfo = getCurrentUser()
+        return AuthTokenPair(
+            accessToken = access,
+            refreshToken = session?.refreshToken,
+            user = userInfo,
+        )
+    }
+
+    override suspend fun signUpWithEmail(email: String, password: String): AuthTokenPair {
+        val supabase = client
+            ?: throw IllegalStateException(
+                "Supabase Publishable Key is not configured. Add DAKINI_SUPABASE_PUBLISHABLE_KEY to android/local.properties.",
+            )
+        supabase.auth.signUpWith(Email) {
+            this.email = email
+            this.password = password
+        }
+        val session = supabase.auth.currentSessionOrNull()
+        val access = session?.accessToken
+            ?: supabase.auth.currentAccessTokenOrNull()
+            ?: ""
         val userInfo = getCurrentUser()
         return AuthTokenPair(
             accessToken = access,

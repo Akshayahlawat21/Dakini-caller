@@ -113,6 +113,32 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun signUpWithEmailPassword(
+        email: String,
+        password: String,
+    ): AuthSessionState = withContext(dispatchers.io) {
+        if (!isSupabaseConfigured) {
+            val state = AuthSessionState.ConfigurationPending(
+                "Supabase Publishable Key is not configured. Provide DAKINI_SUPABASE_PUBLISHABLE_KEY in android/local.properties.",
+            )
+            _sessionState.value = state
+            return@withContext state
+        }
+        _sessionState.value = AuthSessionState.Loading
+        return@withContext try {
+            val tokens = supabaseAuthGateway.signUpWithEmail(email.trim(), password)
+            if (tokens.accessToken.isNotBlank()) {
+                sessionStore.saveSessionTokens(tokens.accessToken, tokens.refreshToken, isDevMode = false)
+            }
+            verifyAndHydrateSession(supabaseUser = tokens.user, candidateEmail = email.trim())
+        } catch (ex: Throwable) {
+            sessionStore.clearSessionTokens()
+            val mapped = mapAuthError(ex)
+            _sessionState.value = mapped
+            mapped
+        }
+    }
+
     override suspend fun signInWithDevBearerToken(bearerToken: String): AuthSessionState =
         withContext(dispatchers.io) {
             if (!isDevAuthModeEnabled) {

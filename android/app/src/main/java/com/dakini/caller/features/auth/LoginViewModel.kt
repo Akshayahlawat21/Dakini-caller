@@ -33,6 +33,7 @@ data class LoginUiState(
     val devBearerToken: String = "",
     val validationError: String? = null,
     val isSubmitting: Boolean = false,
+    val isSignUpMode: Boolean = false,
 )
 
 @HiltViewModel
@@ -59,7 +60,13 @@ class LoginViewModel @Inject constructor(
         _uiState.update { it.copy(devBearerToken = value, validationError = null) }
     }
 
-    fun submitEmailLogin() {
+    fun toggleAuthMode() {
+        _uiState.update { it.copy(isSignUpMode = !it.isSignUpMode, validationError = null) }
+    }
+
+    fun submitEmailLogin() = submitEmailAuth()
+
+    fun submitEmailAuth() {
         val snapshot = _uiState.value
         val error = LoginValidator.validate(snapshot.email, snapshot.password)
         if (error != null) {
@@ -68,7 +75,11 @@ class LoginViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, validationError = null) }
-            authRepository.signInWithEmailPassword(snapshot.email, snapshot.password)
+            if (snapshot.isSignUpMode) {
+                authRepository.signUpWithEmailPassword(snapshot.email, snapshot.password)
+            } else {
+                authRepository.signInWithEmailPassword(snapshot.email, snapshot.password)
+            }
             _uiState.update { it.copy(isSubmitting = false) }
         }
     }
