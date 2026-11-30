@@ -10,14 +10,22 @@ import io.ktor.client.engine.okhttp.OkHttp
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class SupabaseUserInfo(
+    val id: String,
+    val email: String?,
+    val fullName: String?,
+)
+
 data class AuthTokenPair(
     val accessToken: String,
     val refreshToken: String?,
+    val user: SupabaseUserInfo? = null,
 )
 
 interface SupabaseAuthGateway {
     val isConfigured: Boolean
     suspend fun signInWithEmail(email: String, password: String): AuthTokenPair
+    fun getCurrentUser(): SupabaseUserInfo? = null
     suspend fun signOut()
 }
 
@@ -47,6 +55,20 @@ class RealSupabaseAuthGateway @Inject constructor() : SupabaseAuthGateway {
         }
     }
 
+    override fun getCurrentUser(): SupabaseUserInfo? {
+        val user = client?.auth?.currentUserOrNull() ?: return null
+        val metaName = runCatching {
+            user.userMetadata?.get("full_name")?.toString()?.trim('"')
+                ?: user.userMetadata?.get("name")?.toString()?.trim('"')
+        }.getOrNull()
+        val fullName = metaName ?: user.email?.substringBefore('@')?.replaceFirstChar { it.uppercase() }
+        return SupabaseUserInfo(
+            id = user.id,
+            email = user.email,
+            fullName = fullName,
+        )
+    }
+
     override suspend fun signInWithEmail(email: String, password: String): AuthTokenPair {
         val supabase = client
             ?: throw IllegalStateException(
@@ -60,9 +82,11 @@ class RealSupabaseAuthGateway @Inject constructor() : SupabaseAuthGateway {
         val access = session?.accessToken
             ?: supabase.auth.currentAccessTokenOrNull()
             ?: throw IllegalStateException("Supabase did not return an access token.")
+        val userInfo = getCurrentUser()
         return AuthTokenPair(
             accessToken = access,
             refreshToken = session?.refreshToken,
+            user = userInfo,
         )
     }
 

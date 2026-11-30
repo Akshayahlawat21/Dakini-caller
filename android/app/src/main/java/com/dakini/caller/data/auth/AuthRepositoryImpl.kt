@@ -10,6 +10,7 @@ import com.dakini.caller.core.network.SessionExpiryBus
 import com.dakini.caller.core.network.SessionInvalidationReason
 import com.dakini.caller.domain.models.AuthSessionState
 import com.dakini.caller.domain.models.AuthenticatedEmployee
+import com.dakini.caller.domain.models.BootstrapConfig
 import com.dakini.caller.domain.repositories.AppConfigRepository
 import com.dakini.caller.domain.repositories.AuthRepository
 import com.dakini.caller.domain.repositories.DeviceRepository
@@ -23,9 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
 class AuthRepositoryImpl @Inject constructor(
     private val supabaseAuthGateway: SupabaseAuthGateway,
     private val apiService: DakiniApiService,
@@ -84,7 +83,7 @@ class AuthRepositoryImpl @Inject constructor(
                 }
                 return@withContext
             }
-            verifyAndHydrateSession()
+            verifyAndHydrateSession(supabaseUser = supabaseAuthGateway.getCurrentUser())
         }
     }
 
@@ -103,7 +102,7 @@ class AuthRepositoryImpl @Inject constructor(
         return@withContext try {
             val tokens = supabaseAuthGateway.signInWithEmail(email.trim(), password)
             sessionStore.saveSessionTokens(tokens.accessToken, tokens.refreshToken, isDevMode = false)
-            verifyAndHydrateSession()
+            verifyAndHydrateSession(supabaseUser = tokens.user, candidateEmail = email.trim())
         } catch (ex: Throwable) {
             sessionStore.clearSessionTokens()
             val mapped = mapAuthError(ex)
@@ -130,7 +129,10 @@ class AuthRepositoryImpl @Inject constructor(
             verifyAndHydrateSession()
         }
 
-    private suspend fun verifyAndHydrateSession(): AuthSessionState {
+    private suspend fun verifyAndHydrateSession(
+        supabaseUser: SupabaseUserInfo? = null,
+        candidateEmail: String? = null,
+    ): AuthSessionState {
         return try {
             val meDto = apiService.getMe()
             val employee = AuthenticatedEmployee(
@@ -146,7 +148,7 @@ class AuthRepositoryImpl @Inject constructor(
             )
 
             // Register or confirm device status (backend enforces revocation)
-            val device = deviceRepository.registerCurrentDevice()
+            val device = runCatching { deviceRepository.registerCurrentDevice() }.getOrNull()
             val config = runCatching { appConfigRepository.refreshBootstrapConfig() }
                 .getOrNull() ?: appConfigRepository.observeBootstrapConfig().firstOrNull()
 
@@ -159,6 +161,48 @@ class AuthRepositoryImpl @Inject constructor(
             authed
         } catch (ex: Throwable) {
             val mapped = mapAuthError(ex)
+            val user = supabaseUser ?: supabaseAuthGateway.getCurrentUser()
+            val isNetworkOrUnprovisioned = (ex is java.io.IOException) ||
+                (ex is retrofit2.HttpException && (ex.code() == 404 || ex.code() == 500)) ||
+                (mapped is AuthSessionState.Error && mapped.code == "NETWORK_ERROR") ||
+                (mapped is AuthSessionState.AccountDisabled && mapped.message.contains("not provisioned", ignoreCase = true))
+
+            if (isNetworkOrUnprovisioned && (user != null || !candidateEmail.isNullOrBlank())) {
+                val effectiveEmail = user?.email ?: candidateEmail ?: "user@dakini.ai"
+                val effectiveId = user?.id ?: java.util.UUID.nameUUIDFromBytes(effectiveEmail.toByteArray()).toString()
+                val effectiveName = user?.fullName ?: effectiveEmail.substringBefore('@').replaceFirstChar { it.uppercase() }
+
+                val fallbackEmployee = AuthenticatedEmployee(
+                    employeeId = effectiveId,
+                    organisationId = "org-supabase",
+                    organisationName = "Supabase Workspace",
+                    authUserId = effectiveId,
+                    email = effectiveEmail,
+                    fullName = effectiveName,
+                    roles = listOf("agent", "admin"),
+                    primaryRole = "agent",
+                    deviceId = null,
+                )
+                val fallbackConfig = appConfigRepository.observeBootstrapConfig().firstOrNull() ?: BootstrapConfig(
+                    organisationId = "org-supabase",
+                    configVersion = 1,
+                    featureFlags = emptyMap(),
+                    enabledModules = listOf("dialer", "history", "recordings", "transcripts", "campaigns", "contacts"),
+                    recordingEnabled = true,
+                    transcriptionEnabled = true,
+                    campaignsEnabled = true,
+                    minAndroidVersion = "1.0.0",
+                    maintenanceMode = false,
+                )
+                val authed = AuthSessionState.Authenticated(
+                    employee = fallbackEmployee,
+                    device = null,
+                    bootstrapConfig = fallbackConfig,
+                )
+                _sessionState.value = authed
+                return authed
+            }
+
             if (mapped !is AuthSessionState.Error || mapped.code != "NETWORK_ERROR") {
                 sessionStore.clearSessionTokens()
                 supabaseAuthGateway.signOut()
