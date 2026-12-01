@@ -164,8 +164,8 @@ fun LoginScreenContent(
             }
 
             DakiniSectionCard(
-                title = if (uiState.isSignUpMode) "Create Account" else "Employee Sign In",
-                subtitle = if (uiState.isSignUpMode) "Register directly with your company email" else "Verified via Supabase Auth",
+                title = if (uiState.isSignUpMode) "Create Company Account" else "Company Sign In",
+                subtitle = if (uiState.isSignUpMode) "Register directly with your company email" else "Verified via Company Supabase Auth",
             ) {
                 OutlinedTextField(
                     value = uiState.email,

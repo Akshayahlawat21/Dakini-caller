@@ -39,6 +39,8 @@ interface SessionStore {
     suspend fun setPreferredSimSlot(slotIndex: Int?)
     fun observeConsentNoticeAccepted(): Flow<Boolean>
     suspend fun setConsentNoticeAccepted(accepted: Boolean)
+    suspend fun getSavedUserEmail(): String? = null
+    suspend fun saveUserEmail(email: String?) {}
 }
 
 @Singleton
@@ -57,6 +59,7 @@ class DataStoreSessionStore @Inject constructor(
         val BOOTSTRAP_CONFIG_JSON = stringPreferencesKey("bootstrap_config_json")
         val PREFERRED_SIM_SLOT = intPreferencesKey("preferred_sim_slot")
         val CONSENT_ACCEPTED = booleanPreferencesKey("consent_notice_accepted")
+        val LAST_USER_EMAIL = stringPreferencesKey("last_user_email")
     }
 
     override suspend fun getAccessToken(): String? {
@@ -94,6 +97,7 @@ class DataStoreSessionStore @Inject constructor(
             prefs.remove(Keys.ACCESS_TOKEN_ENC)
             prefs.remove(Keys.REFRESH_TOKEN_ENC)
             prefs.remove(Keys.IS_DEV_SESSION)
+            prefs.remove(Keys.LAST_USER_EMAIL)
         }
     }
 
@@ -160,6 +164,20 @@ class DataStoreSessionStore @Inject constructor(
     override suspend fun setConsentNoticeAccepted(accepted: Boolean) {
         context.dakiniDataStore.edit { prefs ->
             prefs[Keys.CONSENT_ACCEPTED] = accepted
+        }
+    }
+
+    override suspend fun getSavedUserEmail(): String? {
+        return context.dakiniDataStore.data.first()[Keys.LAST_USER_EMAIL]
+    }
+
+    override suspend fun saveUserEmail(email: String?) {
+        context.dakiniDataStore.edit { prefs ->
+            if (!email.isNullOrBlank()) {
+                prefs[Keys.LAST_USER_EMAIL] = email.trim()
+            } else {
+                prefs.remove(Keys.LAST_USER_EMAIL)
+            }
         }
     }
 }

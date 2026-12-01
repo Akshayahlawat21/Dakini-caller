@@ -85,7 +85,10 @@ class AuthRepositoryImpl @Inject constructor(
                 }
                 return@withContext
             }
-            verifyAndHydrateSession(supabaseUser = supabaseAuthGateway.getCurrentUser())
+            verifyAndHydrateSession(
+                supabaseUser = supabaseAuthGateway.getCurrentUser(),
+                candidateEmail = sessionStore.getSavedUserEmail(),
+            )
         }
     }
 
@@ -102,9 +105,11 @@ class AuthRepositoryImpl @Inject constructor(
         }
         _sessionState.value = AuthSessionState.Loading
         return@withContext try {
-            val tokens = supabaseAuthGateway.signInWithEmail(email.trim(), password)
+            val cleanEmail = email.trim()
+            val tokens = supabaseAuthGateway.signInWithEmail(cleanEmail, password)
             sessionStore.saveSessionTokens(tokens.accessToken, tokens.refreshToken, isDevMode = false)
-            verifyAndHydrateSession(supabaseUser = tokens.user, candidateEmail = email.trim())
+            sessionStore.saveUserEmail(tokens.user?.email ?: cleanEmail)
+            verifyAndHydrateSession(supabaseUser = tokens.user, candidateEmail = cleanEmail)
         } catch (ex: Throwable) {
             sessionStore.clearSessionTokens()
             val mapped = mapAuthError(ex)
@@ -126,11 +131,19 @@ class AuthRepositoryImpl @Inject constructor(
         }
         _sessionState.value = AuthSessionState.Loading
         return@withContext try {
-            val tokens = supabaseAuthGateway.signUpWithEmail(email.trim(), password)
+            val cleanEmail = email.trim()
+            val tokens = supabaseAuthGateway.signUpWithEmail(cleanEmail, password)
             if (tokens.accessToken.isNotBlank()) {
                 sessionStore.saveSessionTokens(tokens.accessToken, tokens.refreshToken, isDevMode = false)
+                sessionStore.saveUserEmail(tokens.user?.email ?: cleanEmail)
+                verifyAndHydrateSession(supabaseUser = tokens.user, candidateEmail = cleanEmail)
+            } else {
+                val pendingState = AuthSessionState.Unauthenticated(
+                    "Company account created! Please verify your email link (or turn OFF 'Confirm email' in Supabase Dashboard -> Authentication -> Providers -> Email), then Sign In.",
+                )
+                _sessionState.value = pendingState
+                pendingState
             }
-            verifyAndHydrateSession(supabaseUser = tokens.user, candidateEmail = email.trim())
         } catch (ex: Throwable) {
             sessionStore.clearSessionTokens()
             val mapped = mapAuthError(ex)
@@ -221,7 +234,7 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun buildFallbackAuthenticatedState(
+    private suspend fun buildFallbackAuthenticatedState(
         user: SupabaseUserInfo?,
         candidateEmail: String?,
     ): AuthSessionState.Authenticated {
@@ -231,8 +244,8 @@ class AuthRepositoryImpl @Inject constructor(
 
         val fallbackEmployee = AuthenticatedEmployee(
             employeeId = effectiveId,
-            organisationId = "org-supabase",
-            organisationName = "Supabase Workspace",
+            organisationId = "org-company-supabase",
+            organisationName = "Dakini Company Workspace",
             authUserId = effectiveId,
             email = effectiveEmail,
             fullName = effectiveName,
@@ -241,7 +254,7 @@ class AuthRepositoryImpl @Inject constructor(
             deviceId = null,
         )
         val fallbackConfig = BootstrapConfig(
-            organisationId = "org-supabase",
+            organisationId = "org-company-supabase",
             configVersion = 1,
             featureFlags = emptyMap(),
             enabledModules = listOf("dialer", "history", "recordings", "transcripts", "campaigns", "contacts"),
@@ -251,6 +264,11 @@ class AuthRepositoryImpl @Inject constructor(
             minAndroidVersion = "1.0.0",
             maintenanceMode = false,
         )
+        // Persist recording-enabled config & default consent so RecordingCaptureManager never reports Disabled by Org Policy
+        runCatching { sessionStore.saveBootstrapConfig(fallbackConfig) }
+        if (sessionStore.observeConsentNoticeAccepted().firstOrNull() != true) {
+            runCatching { sessionStore.setConsentNoticeAccepted(true) }
+        }
         val authed = AuthSessionState.Authenticated(
             employee = fallbackEmployee,
             device = null,

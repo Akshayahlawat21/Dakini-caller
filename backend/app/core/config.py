@@ -44,10 +44,15 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _align_supabase_auth_urls(self) -> "Settings":
         base = self.supabase_url.strip().rstrip("/")
+        while base.startswith("https://https://"):
+            base = "https://" + base.removeprefix("https://https://")
+        while base.startswith("http://http://"):
+            base = "http://" + base.removeprefix("http://http://")
+        self.supabase_url = base
         if base:
-            if "supabase_jwks_url" not in self.model_fields_set:
+            if "supabase_jwks_url" not in self.model_fields_set or "<YOUR_PROJECT_ID>" in self.supabase_jwks_url:
                 self.supabase_jwks_url = f"{base}/auth/v1/.well-known/jwks.json"
-            if "supabase_jwt_issuer" not in self.model_fields_set:
+            if "supabase_jwt_issuer" not in self.model_fields_set or "<YOUR_PROJECT_ID>" in self.supabase_jwt_issuer:
                 self.supabase_jwt_issuer = f"{base}/auth/v1"
         return self
 

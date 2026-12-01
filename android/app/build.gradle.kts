@@ -22,8 +22,8 @@ fun resolveConfig(key: String, defaultValue: String): String {
         ?: defaultValue
 }
 
-val supabaseUrl = resolveConfig("DAKINI_SUPABASE_URL", "https://ouyvojbkllqiuvehxoah.supabase.co")
-val supabasePublishableKey = resolveConfig("DAKINI_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_ZPO3abxm2aIljpJnUL0EcQ_Fp3XQUtb")
+val supabaseUrl = resolveConfig("DAKINI_SUPABASE_URL", "https://pwvptppuunjskwzdkolu.supabase.co")
+val supabasePublishableKey = resolveConfig("DAKINI_SUPABASE_PUBLISHABLE_KEY", "sb_publishable__r4jV4HdjuKGmeDZdmShAQ_9Pg7Z80F")
 val debugApiBaseUrl = resolveConfig("DAKINI_API_BASE_URL", "http://10.0.2.2:8000/api/v1/")
 val releaseApiBaseUrl = resolveConfig("DAKINI_RELEASE_API_BASE_URL", "https://api.dakini.ai/api/v1/")
 
@@ -36,8 +36,8 @@ android {
         applicationId = "com.dakini.caller"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")

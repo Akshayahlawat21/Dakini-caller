@@ -9,6 +9,7 @@ Thumbs.db
 
 # Secrets & Environment Files (NEVER commit real credentials)
 .env
+companies.env
 .env.*
 !.env.example
 *.pem
